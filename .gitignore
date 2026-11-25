@@ -25,3 +25,5 @@ desktop.ini
 *.log
 .vscode/
 .idea/
+# 工作流工具自动写入的笔记目录（含明文源站密钥，且会被持续追加产生噪音）
+.workbuddy/
