@@ -323,6 +323,7 @@
     background:rgba(255,255,255,.04);color:var(--dim);font-size:12px;transition:.15s}
   .chip-toggle:hover{color:#fff}
   .chip-toggle.on{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc)}
+  .chip-toggle:disabled{opacity:.55;cursor:progress}
   .sortsel{height:30px;padding:0 10px;border-radius:999px;background:rgba(255,255,255,.04);
     border:1px solid var(--line);color:var(--dim);font-size:12px;outline:none}
   .kebab{width:30px;height:30px;border-radius:999px;border:1px solid var(--line);
@@ -372,7 +373,7 @@
   'use strict';
 
   const APP = document.getElementById('app');
-  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
+  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
   const comicCache = new Map();
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -761,12 +762,27 @@
 
   /* ---------------- 更新检查 ----------------
    * 书架在本地只有书名封面，想知道「有没有新话」必须问 Worker（/api/updates）。
-   * 三层防打穿源站：前端 30 分钟节流 → 一次批量 20 部 → 服务端边缘缓存 15 分钟。
+   * 三层防打穿源站：前端 30 分钟节流（mk.updts）→ 一次批量 30 部 → 服务端边缘缓存 15 分钟。
+   * 节流只在「非手动」时生效：点书架上的「检查更新」一定真的去问一次。
    */
 
-  const UPD_BATCH = 20;
+  const UPD_BATCH = 30;          // 与服务端单次上限一致，少发 1/3 的请求
+  const UPD_EVERY = 30 * 60 * 1000; // 两次自动检查的最小间隔
 
   const updMap = () => load(LS.upd, {});
+  const updLastAt = () => Number(load(LS.updts, 0)) || 0;
+
+  /** 书架副标题用：上次核对更新的相对时间；从没查过就什么都不显示 */
+  function updAgoTxt() {
+    const ts = updLastAt();
+    if (!ts) return '';
+    const m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return ' · 刚刚核对过';
+    if (m < 60) return ' · ' + m + ' 分钟前核对过';
+    const h = Math.floor(m / 60);
+    if (h < 24) return ' · ' + h + ' 小时前核对过';
+    return ' · ' + Math.floor(h / 24) + ' 天前核对过';
+  }
 
   /** 已读到第几话：优先用阅读记录里存的 no，老记录从章节名里解析 */
   function readNoOf(item, hist) {
@@ -827,39 +843,61 @@
     });
   }
 
-  /** 去源站核对一遍；返回「有新话」的部数。每次进书架都会调用，源站压力由服务端 15 分钟边缘缓存兜住 */
-  async function checkUpdates() {
+  /** 去源站核对一遍。force=true 跳过 30 分钟节流（书架上的「检查更新」按钮用）。
+   *  平时每次进书架都会调用，但只有距上次超过 30 分钟才真的发请求：
+   *  切筛选 / 改排序也会重画书架，没有节流的话每点一下就打一轮源站。
+   *  返回 { ok, fresh, skipped }：ok 表示至少有一批查成功，fresh 是有新话的部数。 */
+  let updRunning = false;
+  async function checkUpdates(force) {
     const list = shelf().filter((c) => SOURCES[c.src || 'msd']);
-    if (!list.length) return 0;
+    if (!list.length) return { ok: false, fresh: 0, skipped: false };
 
-    const keys = list.map((c) => (c.src || 'msd') + ':' + c.id);
-    const upd = updMap();
-    for (let i = 0; i < keys.length; i += UPD_BATCH) {
-      const chunk = keys.slice(i, i + UPD_BATCH);
-      try {
-        const d = await api('/api/updates?list=' + encodeURIComponent(chunk.join(',')));
-        (d.list || []).forEach((x) => { if (x && x.key) upd[x.key] = x; });
-        save(LS.upd, upd);
-        paintBadges(); // 每批回来就补角标，不用等全部查完
-      } catch {
-        /* 这一批失败就跳过，下次进书架再试；不要让一处报错挡住其它书 */
+    const last = updLastAt();
+    if (!force && Date.now() - last < UPD_EVERY) return { ok: false, fresh: 0, skipped: true };
+    if (updRunning) return { ok: false, fresh: 0, skipped: true };
+
+    updRunning = true;
+    let done = 0;
+    try {
+      const keys = list.map((c) => (c.src || 'msd') + ':' + c.id);
+      const upd = updMap();
+      for (let i = 0; i < keys.length; i += UPD_BATCH) {
+        const chunk = keys.slice(i, i + UPD_BATCH);
+        try {
+          const d = await api('/api/updates?list=' + encodeURIComponent(chunk.join(',')));
+          (d.list || []).forEach((x) => { if (x && x.key) upd[x.key] = x; });
+          save(LS.upd, upd);
+          done++;
+          paintBadges(); // 每批回来就补角标，不用等全部查完
+        } catch {
+          /* 这一批失败就跳过，下次进书架再试；不要让一处报错挡住其它书 */
+        }
       }
-    }
 
-    // 顺手把书架里的话数更新成源站最新值（角标在没有 maxNo 时用 total 兜底）
-    const items = shelf();
-    let dirty = false;
-    for (const it of items) {
-      const u = upd[(it.src || 'msd') + ':' + it.id];
-      if (!u || u.dead) continue;
-      if (u.total && u.total !== it.total) { it.total = u.total; dirty = true; }
-      if (u.maxNo && u.maxNo !== it.maxNo) { it.maxNo = u.maxNo; dirty = true; }
-    }
-    if (dirty) save(LS.comics, items);
-    paintBadges();
+      // 顺手把书架里的话数更新成源站最新值（角标在没有 maxNo 时用 total 兜底）
+      const items = shelf();
+      let dirty = false;
+      for (const it of items) {
+        const u = upd[(it.src || 'msd') + ':' + it.id];
+        if (!u || u.dead) continue;
+        if (u.total && u.total !== it.total) { it.total = u.total; dirty = true; }
+        if (u.maxNo && u.maxNo !== it.maxNo) { it.maxNo = u.maxNo; dirty = true; }
+      }
+      if (dirty) save(LS.comics, items);
+      paintBadges();
 
-    const hist = load(LS.hist, {});
-    return items.reduce((n, it) => n + (updDelta(it, upd[(it.src || 'msd') + ':' + it.id], hist) > 0 ? 1 : 0), 0);
+      // 全部失败时不留时间戳，下次进书架还能再试；成功过一次就记下来
+      if (done) save(LS.updts, Date.now());
+
+      const hist = load(LS.hist, {});
+      const fresh = items.reduce(
+        (n, it) => n + (updDelta(it, upd[(it.src || 'msd') + ':' + it.id], hist) > 0 ? 1 : 0),
+        0
+      );
+      return { ok: done > 0, fresh, skipped: false };
+    } finally {
+      updRunning = false;
+    }
   }
 
   /* ---------------- 书架 ---------------- */
@@ -1115,21 +1153,22 @@
              <div class="grid" id="results"><div class="empty">所有源一起搜…</div></div>
              <p class="back"><a href="#/">← 返回书架</a></p>`
           : `${heroHtml}
-             <div class="shelf-head">
-               <div>
-                 <h1>书架 <span class="count">${shown.length}</span></h1>
-                 <p>${filter === 'all' ? '追更中的作品' : esc(SOURCES[filter].label) + ' 的作品'}</p>
-               </div>
-               <div class="shelf-tools">
-                 <button class="chip-toggle${onlyNew ? ' on' : ''}" id="onlyNew">只看有更新</button>
-                 <select class="sortsel" id="sortSel" title="排序">
-                   <option value="upd"${sort === 'upd' ? ' selected' : ''}>最近更新</option>
-                   <option value="added"${sort === 'added' ? ' selected' : ''}>添加顺序</option>
-                   <option value="title"${sort === 'title' ? ' selected' : ''}>书名</option>
-                 </select>
-                 <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
-               </div>
-             </div>
+<div class="shelf-head">
+                <div>
+                  <h1>书架 <span class="count">${shown.length}</span></h1>
+                  <p>${filter === 'all' ? '追更中的作品' : esc(SOURCES[filter].label) + ' 的作品'}${updAgoTxt()}</p>
+                </div>
+                <div class="shelf-tools">
+                  <button class="chip-toggle${onlyNew ? ' on' : ''}" id="onlyNew">只看有更新</button>
+                  <select class="sortsel" id="sortSel" title="排序">
+                    <option value="upd"${sort === 'upd' ? ' selected' : ''}>最近更新</option>
+                    <option value="added"${sort === 'added' ? ' selected' : ''}>添加顺序</option>
+                    <option value="title"${sort === 'title' ? ' selected' : ''}>书名</option>
+                  </select>
+                  <button class="chip-toggle" id="updBtn" title="立刻去各源核对有没有新话（平时 30 分钟自动查一次）">检查更新</button>
+                  <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
+                </div>
+              </div>
              ${ALL.length > 1 ? `<div class="seg chips" id="seg">${seg}</div>` : ''}
              <div class="grid">${cards || `<div class="empty">${onlyNew ? '没有检测到更新的作品。' : '书架是空的。上面搜漫画名，或粘一个漫画详情页地址。'}</div>`}</div>
              ${orphan.length && filter === 'all'
@@ -1163,6 +1202,21 @@
     if (onlyBtn) onlyBtn.onclick = () => { save('mk.onlyupd', !onlyNew); viewHome(); };
     const sortSel = document.getElementById('sortSel');
     if (sortSel) sortSel.onchange = () => { save('mk.sort', sortSel.value); viewHome(); };
+
+    // 手动核对更新：不走 30 分钟节流，点一次就真去问一遍源站
+    const updBtn = document.getElementById('updBtn');
+    if (updBtn) updBtn.onclick = async () => {
+      if (updBtn.disabled) return;
+      const label = updBtn.textContent;
+      updBtn.disabled = true;
+      updBtn.textContent = '核对中…';
+      const r = await checkUpdates(true).catch(() => ({ ok: false, fresh: 0 }));
+      updBtn.disabled = false;
+      updBtn.textContent = label;
+      if (!r || !r.ok) { toast('这次没连上源站，稍后再试'); return; }
+      toast(r.fresh ? `核对完成：${r.fresh} 部有新话` : '核对完成：暂时没有新话');
+      viewHome(); // 重画一次，「最近更新」排序和副标题才会跟上
+    };
     const moreBtn = document.getElementById('moreBtn');
     if (moreBtn) moreBtn.onclick = openBackup;
 
