@@ -278,6 +278,47 @@ async function fetchT(url, init = {}, ms = SOURCE_TIMEOUT) {
   }
 }
 
+/* ---------- 服务端响应缓存（目录 / 章节） ----------
+ * 目录和章节是两个最热的接口，内容以分钟计变化，没必要每次都回源。
+ * 缓存键统一带 cacheTag()：解析规则一改，键就变，旧缓存自动失效（不用手动清）。
+ * 只缓存成功响应；错误码每次都现查，免得一次抖动把 10 分钟的「下架」钉住。
+ */
+const COMIC_TTL = 600; // 目录 10 分钟
+const CHAPTER_TTL = 1800; // 章节图片清单 30 分钟
+
+/** 读缓存。命中时把 no-store 写回去：让浏览器别跟着缓存这份 JSON，
+ *  否则用户按刷新拿到的还是旧目录，且服务端缓存失效了浏览器也不肯放手。 */
+async function cacheGet(ck) {
+  const hit = await caches.default.match(ck);
+  if (!hit) return null;
+  const res = new Response(hit.body, hit);
+  res.headers.set('x-cache', 'HIT');
+  res.headers.set('cache-control', 'no-store');
+  return res;
+}
+
+/** 写缓存。放 waitUntil 里跑，不拖慢这次响应；失败（超限等）就当没缓存，静默忽略。 */
+function cachePut(ck, res, ttl, ctx) {
+  if (!res.ok || !ctx || !ctx.waitUntil) return;
+  const body = res.clone().body;
+  if (!body) return;
+  ctx.waitUntil(
+    caches
+      .default
+      .put(
+        ck,
+        new Response(body, {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': `public, max-age=${ttl}`,
+          },
+        })
+      )
+      .catch(() => {})
+  );
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -1600,6 +1641,16 @@ export default {
 
         const common = { comicId: id, src: src.key, label: src.label, readable: src.readable };
 
+        // ?fresh=1 跳过后端缓存（排查/强制刷新用）；前端平时不带，走 10 分钟缓存
+        const forceFresh = url.searchParams.get('fresh') === '1';
+        const ck = new Request(
+          `https://manga-cache.internal/comic?${await cacheTag()}&src=${src.key}&id=${encodeURIComponent(id)}`
+        );
+        if (!forceFresh) {
+          const cached = await cacheGet(ck);
+          if (cached) return cached;
+        }
+
         const res = await fetchSourceSafe(src, comicPath(src, id));
         if (res.status === 404) {
           // 站点是活的，只是没有这一部；不要记成故障
@@ -1634,7 +1685,10 @@ export default {
             404
           );
         }
-        return json({ ok: true, ...common, origin: src.origin, series: null, ...data });
+        const out = json({ ok: true, ...common, origin: src.origin, series: null, ...data });
+        out.headers.set('x-cache', 'MISS');
+        cachePut(ck, out, COMIC_TTL, ctx);
+        return out;
       }
 
       /* ---------- 阅读 ---------- */
@@ -1648,14 +1702,26 @@ export default {
           );
         }
 
+        // 漫画 id / 副本候选都参与缓存键：同一话的不同副本（alt）图片可能不一样，混了就会串图
+        const comicId = (url.searchParams.get('comic') || '').trim();
+        const rawAlt = (url.searchParams.get('alt') || '').trim();
+        const forceFresh = url.searchParams.get('fresh') === '1';
+        const ck = new Request(
+          `https://manga-cache.internal/chapter?${await cacheTag()}&src=${src.key}&id=${id}` +
+            `&comic=${encodeURIComponent(comicId)}&alt=${encodeURIComponent(rawAlt)}`
+        );
+        if (!forceFresh) {
+          const cached = await cacheGet(ck);
+          if (cached) return cached;
+        }
+
         if (src.kind === 'ycymh') {
           // 章节地址是 /chapter/<漫画id>/<章节id>.html，必须带 comic
-          const comicId = (url.searchParams.get('comic') || '').trim();
           if (!/^\d{4,10}$/.test(comicId)) {
             return json({ error: 'missing_comic', hint: '异次元的章节地址需要带上 &comic=<漫画ID>' }, 400);
           }
           if (!env.AES_KEY_HEX) return json({ error: 'missing_key' }, 500);
-          const alts = (url.searchParams.get('alt') || '')
+          const alts = rawAlt
             .split(',')
             .map((s) => s.trim())
             .filter((s) => /^\d{4,12}$/.test(s));
@@ -1668,7 +1734,7 @@ export default {
             );
           }
           const images = got.images.map(imgPath);
-          return json({
+          const out = json({
             ok: true,
             src: src.key,
             chapterId: got.id,
@@ -1681,10 +1747,12 @@ export default {
             images,
             usedAlt: got.usedAlt,
           });
+          out.headers.set('x-cache', 'MISS');
+          cachePut(ck, out, CHAPTER_TTL, ctx);
+          return out;
         }
 
         // 漫画1234 的章节地址是 /comic/<漫画id>/<章节id>.html，需要前端把 comic 带过来
-        const comicId = (url.searchParams.get('comic') || '').trim();
         const res = await fetchSourceSafe(src, chapterPath(src, id, comicId));
         if (res.status === 404) {
           // 站点活着，只是这一话没了；不要记成源故障
@@ -1750,7 +1818,7 @@ export default {
             );
           }
           // 这三个站的「上一章/下一章」要么没有、要么是试看版，交给前端按目录顺序推
-          return json({
+          const out = json({
             ok: true,
             src: src.key,
             chapterId: id,
@@ -1760,6 +1828,9 @@ export default {
             count: images.length,
             images: images.map(imgPath),
           });
+          out.headers.set('x-cache', 'MISS');
+          cachePut(ck, out, CHAPTER_TTL, ctx);
+          return out;
         }
 
         const meta = parseChapter(src, text);
@@ -1788,7 +1859,7 @@ export default {
         }
 
         const images = (payload.images || []).map(imgPath);
-        return json({
+        const out = json({
           ok: true,
           src: src.key,
           chapterId: id,
@@ -1798,6 +1869,9 @@ export default {
           count: images.length,
           images,
         });
+        out.headers.set('x-cache', 'MISS');
+        cachePut(ck, out, CHAPTER_TTL, ctx);
+        return out;
       }
 
       if (url.pathname === '/img') {
