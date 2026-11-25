@@ -1,0 +1,37 @@
+name = "manga"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# 打开 Workers 日志与指标：dashboard 里能看请求量、异常和 CPU 超时
+[observability]
+enabled = true
+
+# 更新榜快照：Cron 每 10 分钟抓一次各源，接口只读 KV
+[[kv_namespaces]]
+binding = "FEED"
+id = "20c79090fd98401a94022dbe31edc327"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+# 只有两项非敏感的配置放这里。
+# 敏感值一律用 `wrangler secret put` 存，绝不写进本文件：
+#   SITE_TOKEN   —— 站点访问令牌（你自己定）
+#   AES_KEY_HEX  —— 源站图片清单的解密密钥
+[vars]
+SOURCE_HOST = "manshiduo.org"
+IMG_REFERER = "https://manshiduo.org/"
+# 源站图片 CDN 白名单（代码里 SOURCES 的 imgHosts 也会自动并入）
+ALLOWED_IMG_HOSTS = "baipiaoguai.org,ecombdimg.com"
+
+# 下面两个是 secret（wrangler secret put），不写在这里：
+#   RELAY_URL    自建搜索中转的地址，必须是主机名（Worker 不能 fetch IP 字面量）
+#   RELAY_TOKEN  与 relay/relay.py 的 RELAY_TOKEN 一致
+
+# 前端页面 src/page.html 用 import 直接打进 Worker，
+# 需要让打包器知道 .html 按纯文本处理（不当成模块）。
+[[rules]]
+type = "Text"
+globs = ["**/*.html", "**/*.txt"]
+fallthrough = true

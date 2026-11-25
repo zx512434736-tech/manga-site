@@ -1,0 +1,59 @@
+{
+  "ok": true,
+  "q": "斗破",
+  "count": 5,
+  "groups": [
+    {
+      "src": "msd",
+      "label": "漫士多",
+      "count": 5
+    }
+  ],
+  "items": [
+    {
+      "id": "emZOQVKQkL",
+      "title": "斗破苍穹",
+      "author": "任翔",
+      "latest": "大全集第9卷",
+      "cover": "https://img1.baipiaoguai.org/static/upload3/book/id/536243/cover_1.jpg?v=1789636878",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "axJMW1ymdv",
+      "title": "斗破苍穹",
+      "author": "知音漫客",
+      "latest": "番外02 血铸灵丹（下）",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/30131/cover_1.jpeg?v=1721070318",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "xzZpPO1wZy",
+      "title": "斗破苍穹&#40旧版&#41",
+      "author": "知音漫客",
+      "latest": " 第897话 授族纹",
+      "cover": "https://img1.baipiaoguai.org/static/upload/book/id/7667/cover_1.jpg?v=1723605521",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "pek6vDNAk8",
+      "title": "斗破苍穹之药老传奇",
+      "author": "《斗破苍穹》漫画创作",
+      "latest": "番外10 药苍传",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/335185/cover_1.jpg?v=1731675660",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "0DkvYlwmJr",
+      "title": "斗破苍穹之大主宰",
+      "author": "天蚕土豆",
+      "latest": "第715话 吞噬战意",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/18696/cover_1.jpg?v=1721425376",
+      "src": "msd",
+      "label": "漫士多"
+    }
+  ]
+}

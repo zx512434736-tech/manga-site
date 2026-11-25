@@ -1,0 +1,2281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#070a14" />
+<meta name="robots" content="noindex, nofollow, noarchive" />
+<title>书架 · 漫栈</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<style>
+  :root{
+    /* 霓虹玻璃：深空底 + 青紫渐变 */
+    --bg:#070a14; --panel:rgba(255,255,255,.055); --panel2:rgba(255,255,255,.095);
+    --line:rgba(255,255,255,.12);
+    --txt:#f2f6ff; --dim:#93a0b8; --acc:#5eead4; --acc2:#a78bfa;
+    --ok:#5eead4; --ink:#04131a;
+    --grad:linear-gradient(135deg,#5eead4,#a78bfa);
+    --ease:cubic-bezier(.2,.8,.2,1);
+    --rw:820px; --rwh:410px; --pagebg:#05070e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt)}
+  body{font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;overflow-y:scroll;
+    background:
+      radial-gradient(760px 460px at 8% -6%,rgba(94,234,212,.13),transparent 62%),
+      radial-gradient(820px 500px at 96% 4%,rgba(167,139,250,.15),transparent 64%),
+      radial-gradient(700px 460px at 55% 108%,rgba(255,92,173,.08),transparent 62%),
+      var(--bg);
+    background-attachment:fixed}
+  ::selection{background:rgba(94,234,212,.28);color:#fff}
+  :focus-visible{outline:2px solid rgba(94,234,212,.55);outline-offset:2px}
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  input,select{font:inherit;color:inherit}
+
+  .wrap{max-width:1000px;margin:0 auto;padding:28px 22px 90px}
+  .hdr{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:24px}
+  .hdr h1{font-size:23px;margin:0;font-weight:800;letter-spacing:-.01em}
+  .add{display:flex;gap:8px;flex:1;min-width:270px;max-width:540px}
+  .add input{flex:1;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;
+    padding:10px 13px;outline:none;min-width:0;transition:border-color .18s,box-shadow .18s}
+  .add input::placeholder{color:#7d8aa1}
+  .add input:focus{border-color:rgba(94,234,212,.55);box-shadow:0 0 0 3px rgba(94,234,212,.12)}
+  .add button,.btn{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:12px;
+    padding:9px 16px;white-space:nowrap;transition:border-color .18s,color .18s,box-shadow .18s,transform .18s;
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  .add button{background:var(--grad);border-color:transparent;color:var(--ink);font-weight:700}
+  .add button:hover{filter:brightness(1.06)}
+  .add button:disabled{opacity:.5}
+  .add button:hover,.btn:hover{border-color:rgba(94,234,212,.45);color:#fff}
+  .add button:hover{color:var(--ink);border-color:transparent}
+  .btn:hover{box-shadow:0 0 0 3px rgba(94,234,212,.08)}
+  .btn.primary{background:var(--grad);border-color:transparent;color:var(--ink);font-weight:700;
+    box-shadow:0 8px 24px rgba(94,234,212,.22)}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn:disabled{opacity:.32;cursor:not-allowed;border-color:var(--line);color:var(--dim);box-shadow:none}
+  .tools{display:flex;gap:10px;align-items:center;flex:1;min-width:280px;max-width:720px;flex-wrap:wrap}
+  .seg{display:inline-flex;background:rgba(255,255,255,.04);border:1px solid var(--line);
+    border-radius:999px;padding:3px;gap:2px;flex:none}
+  .seg button{padding:5px 13px;border-radius:999px;font-size:13px;color:var(--dim);white-space:nowrap;transition:.18s}
+  .seg button:not(.on):hover{color:#fff}
+  .seg button.on{background:var(--grad);color:var(--ink);font-weight:600;
+    box-shadow:0 6px 18px rgba(94,234,212,.18)}
+  .badge{display:inline-block;margin-right:6px;padding:0 5px;border-radius:6px;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.09);
+    color:#b7c4d8;font-size:11px;line-height:16px;vertical-align:1px}
+  .notice{margin-top:14px;padding:10px 13px;border-radius:12px;background:rgba(94,234,212,.06);
+    border:1px solid rgba(94,234,212,.22);
+    color:#cfe6e2;font-size:12.5px;line-height:1.65}
+  .sec{font-size:13px;color:var(--dim);font-weight:500;margin:34px 0 14px;letter-spacing:.6px}
+  .chsec{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:34px 0 14px;flex-wrap:wrap}
+  .chsec .sec{margin:0}
+  .seg.mini button{padding:3px 11px;font-size:12px}
+  .smeta{font-weight:400;color:#6f7787;letter-spacing:0;margin-left:6px}
+  .bad{color:#e0796b;font-weight:400}
+
+  .mask{position:fixed;inset:0;z-index:60;background:rgba(4,6,12,.72);
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+    display:flex;align-items:flex-start;justify-content:center;padding:7vh 16px 40px;overflow:auto}
+  .sheet{position:relative;width:min(780px,100%);background:rgba(10,14,26,.94);border:1px solid var(--line);
+    border-radius:20px;padding:20px 20px 22px;box-shadow:0 30px 80px rgba(0,0,0,.6);
+    -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+  .sheet h3{margin:0 0 6px;font-size:16px}
+  .sheet .sub{color:var(--dim);font-size:12.5px;line-height:1.7;margin-bottom:16px;padding-right:60px}
+  .sheet .close{position:absolute;top:14px;right:14px;padding:5px 12px;font-size:12.5px}
+  .sheet .grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
+  .sheet .card .ctitle{font-size:12.5px;min-height:34px}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:18px}
+  .card{position:relative;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.025));
+    border:1px solid var(--line);border-radius:14px;overflow:hidden;
+    transition:transform .22s var(--ease),border-color .2s,box-shadow .22s}
+  .card:hover{border-color:rgba(94,234,212,.45);transform:translateY(-4px);
+    box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 0 1px rgba(94,234,212,.15)}
+  .cover{aspect-ratio:3/4;background:var(--panel2) center/cover no-repeat;display:flex;align-items:center;
+    justify-content:center;color:var(--dim);font-size:12px}
+  .cover.ph{font-size:34px;font-weight:700;color:rgba(242,246,255,.92);
+    background:linear-gradient(140deg,rgba(94,234,212,.22),rgba(167,139,250,.2) 55%,rgba(255,92,173,.14));
+    text-shadow:0 0 24px rgba(94,234,212,.35)}
+  .card .ctitle{padding:9px 10px 2px;font-size:13.5px;font-weight:600;line-height:1.35;min-height:38px;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .card .cmeta{padding:0 10px 10px;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .del{position:absolute;top:7px;right:7px;width:24px;height:24px;border-radius:50%;
+    background:rgba(6,10,18,.72);border:1px solid rgba(255,255,255,.16);color:#fff;font-size:12px;
+    line-height:22px;text-align:center;opacity:0;transition:.15s;
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  .card:hover .del{opacity:1}
+  /* 更新页：书架标记 / 直达最新话 */
+  .card .inlib{display:inline-block;margin-right:6px;padding:0 5px;border-radius:6px;
+    background:rgba(94,234,212,.14);color:#7ff0dd;font-size:11px;line-height:16px;vertical-align:1px}
+  .latest{display:block;width:calc(100% - 20px);margin:0 10px 10px;padding:5px 0;border-radius:10px;
+    background:rgba(94,234,212,.08);color:var(--acc);font-size:12px;border:1px solid rgba(94,234,212,.28)}
+  .latest:hover{border-color:rgba(94,234,212,.6);box-shadow:0 6px 18px rgba(94,234,212,.14)}
+  .latest:disabled{opacity:.6}
+  /* 更新角标：放封面左上角，避开右上角的删除按钮 */
+  .upd{position:absolute;left:7px;top:7px;z-index:2;min-width:21px;height:20px;padding:0 6px;
+    border-radius:999px;background:linear-gradient(135deg,#ff5cad,#a78bfa);color:#fff;
+    font-size:11.5px;font-weight:700;line-height:20px;text-align:center;letter-spacing:.2px;
+    box-shadow:0 0 16px rgba(255,92,173,.35)}
+  .upd.dead{background:rgba(255,255,255,.12);color:#aab6c8;font-weight:600;box-shadow:none}
+  /* 三位数的剩余话数（如 99+）把字缩小一点，别糊住封面 */
+  .upd.wide{font-size:10px;padding:0 5px;letter-spacing:0}
+  .upd[hidden]{display:none}
+  .empty{color:var(--dim);font-size:13.5px;padding:26px 0}
+  .back{margin:26px 0 0;font-size:13px;color:var(--dim)}
+  .back a:hover{color:var(--acc)}
+
+  .topnav{margin-bottom:18px;font-size:13px;color:var(--dim)}
+  .topnav a:hover{color:var(--acc)}
+  .topnav b{color:var(--txt);font-weight:600}
+  .chead{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+  .ccover{width:130px;aspect-ratio:3/4;border-radius:16px;background:var(--panel2) center/cover no-repeat;
+    flex:none;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 40px rgba(0,0,0,.5)}
+  .ccover.ph{display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700;
+    color:rgba(242,246,255,.92);
+    background:linear-gradient(140deg,rgba(94,234,212,.22),rgba(167,139,250,.2) 55%,rgba(255,92,173,.14));
+    text-shadow:0 0 26px rgba(94,234,212,.35)}
+  .cinfo{flex:1;min-width:240px}
+  .cinfo h1{font-size:24px;margin:0 0 7px;line-height:1.3;font-weight:800;letter-spacing:-.01em}
+  .dim{color:var(--dim);font-size:13px}
+  .cbtns{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+  .chlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+  .ch{display:block;padding:10px 12px;background:rgba(255,255,255,.04);border:1px solid var(--line);
+    border-radius:12px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    transition:border-color .15s,background .15s,color .15s,box-shadow .15s}
+  .ch:hover{border-color:rgba(94,234,212,.45);background:rgba(255,255,255,.07);color:#fff}
+  .ch.done{color:var(--dim)}
+  .ch.done::before{content:"✓ ";color:var(--ok)}
+  .ch.cur{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc);
+    box-shadow:0 0 0 3px rgba(94,234,212,.08),0 8px 24px rgba(94,234,212,.12)}
+
+  .pgbar{position:fixed;top:0;left:0;right:0;height:2px;z-index:30;transition:opacity .18s}
+  body.ui-hidden .pgbar{opacity:0}
+  .pgbar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#5eead4,#a78bfa);
+    transform:scaleX(0);transform-origin:0 50%;transition:transform .12s linear}
+  /* 顶栏、底栏都与漫画页同宽并居中，两侧留黑，像参考站那样成一本书 */
+  .rbar{position:fixed;top:0;left:50%;width:min(var(--rw),100%);height:52px;display:grid;
+    grid-template-columns:40px 1fr 80px;align-items:center;gap:10px;padding:0 12px;
+    background:rgba(8,11,20,.9);transform:translateX(-50%);
+    -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+    border:1px solid rgba(255,255,255,.08);border-top:0;border-radius:0 0 12px 12px;z-index:20;
+    transition:transform .22s var(--ease),opacity .18s}
+  body.ui-hidden .rbar{transform:translate(-50%,-100%);opacity:0;pointer-events:none}
+  .rbtn{width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+    font-size:18px;color:var(--dim);transition:.15s}
+  .rbtn:hover{background:rgba(255,255,255,.08);color:#fff}
+  .rbtn svg{width:17px;height:17px}
+  .rmid{min-width:0;text-align:center;padding:0 4px}
+  .rtitle{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rsub{font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ract{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+
+  /* 底部控制条：页码滑条 + 章节操作 */
+  .rbot{position:fixed;left:50%;width:min(var(--rw),100%);bottom:0;z-index:25;
+    background:rgba(8,11,20,.92);transform:translateX(-50%);
+    border:1px solid rgba(255,255,255,.08);border-bottom:0;border-radius:12px 12px 0 0;
+    -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+    padding:10px 16px calc(8px + env(safe-area-inset-bottom));
+    transition:transform .22s var(--ease),opacity .18s}
+  body.ui-hidden .rbot{transform:translate(-50%,100%);opacity:0;pointer-events:none}
+  .rb-slider{display:flex;align-items:center;gap:12px;margin:0 auto 6px}
+  .rb-slider input{-webkit-appearance:none;appearance:none;flex:1;height:4px;border-radius:99px;
+    background:rgba(255,255,255,.16);outline:none}
+  .rb-slider input::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;
+    border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.18);cursor:pointer}
+  .rb-slider input::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;
+    background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.18);cursor:pointer}
+  .rb-num{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;
+    min-width:54px;text-align:right}
+  .rb-acts{display:flex;margin:0 auto}
+  .rb-act{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 0;
+    border-radius:10px;font-size:10.5px;color:#c7d2e4;transition:.15s}
+  .rb-act:hover{color:#fff;background:rgba(255,255,255,.05)}
+  .rb-act:disabled{opacity:.28;cursor:not-allowed;background:none}
+  .rb-act svg{width:18px;height:18px}
+  .chsheet{max-height:62vh;overflow:auto;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px;margin-top:12px}
+  .chsheet .ch{width:100%;text-align:left}
+  /* 阅读设置 */
+  .setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:16px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+  .setrow:last-child{border-bottom:0;padding-bottom:2px}
+  .setrow .seg button{padding:5px 14px}
+  /* 宽屏时在图片两侧空白处浮动翻章按钮，眼睛不用往上跑 */
+  .side{position:fixed;top:50%;width:44px;height:44px;border-radius:50%;z-index:19;
+    display:none;align-items:center;justify-content:center;font-size:22px;line-height:1;
+    background:rgba(12,18,32,.66);border:1px solid var(--line);color:#cbd6e8;opacity:.55;
+    -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+    transform:translateY(-50%);transition:opacity .16s,border-color .16s,color .16s,box-shadow .16s}
+  .side:hover{opacity:1;border-color:rgba(94,234,212,.55);color:#fff;box-shadow:0 0 24px rgba(94,234,212,.18)}
+  body.ui-hidden .side{opacity:0;pointer-events:none}
+  .side.prev{left:calc(50% - var(--rwh) - 58px)}
+  .side.next{right:calc(50% - var(--rwh) - 58px)}
+  @media (min-width:1080px){ .side{display:flex} }
+  .side:disabled{display:none}
+  /* 阅读器：宽度可选，背景可选 */
+  body.rw-narrow{--rw:700px;--rwh:350px}
+  body.rw-wide{--rw:1000px;--rwh:500px}
+  body.reader-mode{background:#04060c}
+  body.rbg-black{background:#000;--pagebg:#000}
+  body.rbg-paper{background:#ece5d8;--pagebg:#e9e2d3}
+  .reader{max-width:var(--rw);margin:0 auto;padding:56px 0 0;transition:padding-top .22s var(--ease)}
+  body.ui-hidden .reader{padding-top:0}
+  .pwrap{position:relative;line-height:0;background:var(--pagebg);min-height:60px}
+  .reader img{display:block;width:100%;height:auto;background:var(--pagebg)}
+  .pwrap.err img{opacity:0}
+  .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
+    align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
+  .rloading{display:flex;align-items:center;justify-content:center;height:70vh;color:var(--dim)}
+
+  .errbox{background:rgba(255,92,173,.08);border:1px solid rgba(255,92,173,.28);color:#ffc2dd;
+    border-radius:14px;padding:16px 18px;font-size:13.5px;line-height:1.75}
+  .errbox b{color:#ffd9ea}
+  .errbox code{background:rgba(0,0,0,.35);padding:1px 5px;border-radius:4px;font-size:12px}
+  .srcwarn{margin:0 0 16px;padding:11px 14px;border-radius:14px;background:rgba(255,196,120,.07);
+    border:1px solid rgba(255,196,120,.22);color:#ffd9a8;font-size:13px;line-height:1.7}
+  .srcwarn .dim{display:block;margin-top:3px;font-size:12px;color:#b99b76}
+
+  #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,18px);background:rgba(10,14,26,.92);
+    border:1px solid var(--line);padding:10px 18px;border-radius:999px;font-size:13px;opacity:0;
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+    box-shadow:0 16px 40px rgba(0,0,0,.45);
+    pointer-events:none;transition:.2s;z-index:99;max-width:86vw}
+  #toast.on{opacity:1;transform:translate(-50%,0)}
+  body.reader-mode #toast{bottom:112px}
+
+  /* ---------- 顶部导航（漫栈） ---------- */
+  .nav{position:sticky;top:0;z-index:45;background:rgba(7,10,20,.62);
+    border-bottom:1px solid rgba(255,255,255,.08);
+    -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  .nav-in{display:flex;align-items:center;gap:20px;height:58px;max-width:1000px;
+    margin:0 auto;padding:0 22px}
+  .brand{display:flex;align-items:center;gap:10px;flex:none}
+  .brand .mark{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;
+    background:linear-gradient(140deg,#5eead4,#a78bfa);color:#04131a;
+    font-size:14px;font-weight:800;box-shadow:0 0 22px rgba(94,234,212,.35)}
+  .brand b{font-size:15px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+  .nav-tabs{display:flex;gap:4px}
+  .nav-tabs a,.nav-tabs button{padding:6px 12px;border-radius:999px;color:var(--dim);font-size:13px;transition:.18s}
+  .nav-tabs a:hover,.nav-tabs button:hover{color:#fff}
+  .nav-tabs a.on,.nav-tabs button.on{background:rgba(94,234,212,.12);color:#fff;
+    box-shadow:inset 0 0 0 1px rgba(94,234,212,.28)}
+  .nav-search{margin-left:auto;display:flex;align-items:center;gap:8px;height:36px;padding:0 11px;
+    min-width:250px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.05)}
+  .nav-search svg{opacity:.6;flex:none}
+  .nav-search input{flex:1;min-width:0;background:none;border:0;outline:none;
+    color:var(--txt);font-size:13px}
+  .nav-search input::placeholder{color:#7d8aa1}
+  .nav-go{flex:none;height:26px;padding:0 13px;border-radius:8px;background:var(--grad);
+    color:var(--ink);font-size:12px;font-weight:700;letter-spacing:.02em}
+  .nav-go:hover{filter:brightness(1.06)}
+  .nav-ico{display:none;margin-left:auto;width:34px;height:34px;border-radius:10px;
+    align-items:center;justify-content:center;color:var(--dim);
+    background:rgba(255,255,255,.04);border:1px solid var(--line)}
+  .msearch{display:none;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);
+    background:rgba(7,10,20,.9)}
+  .msearch.on{display:flex}
+  .msearch input{flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid var(--line);
+    border-radius:10px;padding:8px 11px;outline:none;font-size:13px}
+  .msearch button{background:var(--grad);border-radius:10px;padding:8px 14px;
+    color:var(--ink);font-weight:700;font-size:13px}
+
+  /* ---------- 继续阅读大卡 ---------- */
+  .hero{position:relative;overflow:hidden;display:grid;grid-template-columns:86px 1fr auto;
+    gap:20px;align-items:center;margin:6px 0 4px;padding:18px;border:1px solid var(--line);
+    border-radius:20px;
+    background:linear-gradient(135deg,rgba(94,234,212,.12),rgba(167,139,250,.1) 60%,rgba(255,92,173,.07)),
+      rgba(255,255,255,.03);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),0 20px 60px rgba(0,0,0,.35)}
+  .hero::before{content:"";position:absolute;right:-60px;top:-120px;width:420px;height:300px;
+    background:radial-gradient(closest-side,rgba(167,139,250,.24),transparent);pointer-events:none}
+  .hero-cover{width:86px;height:115px;border-radius:12px;overflow:hidden;flex:none;
+    background:var(--panel2) center/cover no-repeat;border:1px solid rgba(255,255,255,.14);
+    box-shadow:0 14px 34px rgba(0,0,0,.42);position:relative;z-index:1}
+  .hero-cover.ph{display:flex;align-items:center;justify-content:center;
+    font-size:40px;font-weight:800;color:rgba(242,246,255,.92);
+    background:linear-gradient(140deg,rgba(94,234,212,.22),rgba(167,139,250,.2) 55%,rgba(255,92,173,.14));
+    text-shadow:0 0 24px rgba(94,234,212,.35)}
+  .hero-body{min-width:0;position:relative;z-index:1}
+  .eyebrow{font-size:10px;letter-spacing:.18em;color:var(--acc);font-weight:800}
+  .hero h2{font-size:24px;line-height:1.2;margin:4px 0 3px;font-weight:800;letter-spacing:-.01em;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hero p{margin:0;color:var(--dim);font-size:12.5px;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .hero-bar{height:4px;border-radius:99px;background:rgba(255,255,255,.12);margin:14px 0 7px;
+    max-width:400px;overflow:hidden}
+  .hero-bar i{display:block;height:100%;border-radius:99px;background:var(--grad)}
+  .hero-meta{display:flex;gap:12px;font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .hero-actions{display:flex;gap:9px;position:relative;z-index:1;flex-wrap:wrap}
+
+  /* ---------- 书架头部与工具条 ---------- */
+  .shelf-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;
+    margin:26px 0 14px;flex-wrap:wrap}
+  .shelf-head h1{font-size:26px;margin:0;font-weight:800;letter-spacing:-.01em;line-height:1.1}
+  .shelf-head .count{display:inline-block;vertical-align:6px;margin-left:7px;padding:1px 7px;
+    border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--line);
+    color:var(--dim);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums}
+  .shelf-head p{margin:5px 0 0;color:var(--dim);font-size:11.5px}
+  .shelf-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .chip-toggle{height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(255,255,255,.04);color:var(--dim);font-size:12px;transition:.15s}
+  .chip-toggle:hover{color:#fff}
+  .chip-toggle.on{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc)}
+  .sortsel{height:30px;padding:0 10px;border-radius:999px;background:rgba(255,255,255,.04);
+    border:1px solid var(--line);color:var(--dim);font-size:12px;outline:none}
+  .kebab{width:30px;height:30px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(255,255,255,.04);color:var(--dim);line-height:1;transition:.15s}
+  .kebab:hover{color:#fff;border-color:rgba(94,234,212,.45)}
+  .chips{margin:0 0 20px}
+
+  /* ---------- 手机底部 Tab ---------- */
+  .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:50;display:none;height:58px;
+    padding-bottom:env(safe-area-inset-bottom);background:rgba(7,10,20,.8);
+    border-top:1px solid var(--line);
+    -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  .tabbar a,.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;font-size:10px;color:var(--dim)}
+  .tabbar .on{color:var(--acc)}
+  .tabbar svg{width:19px;height:19px}
+
+  @media (max-width:640px){
+    .wrap{padding:18px 14px 92px}
+    .nav{padding:0}
+    .nav-in{height:54px;padding:0 14px;gap:12px}
+    .nav-tabs,.nav-search{display:none}
+    .nav-ico{display:flex}
+    .tabbar{display:flex}
+    .hero{grid-template-columns:64px 1fr;gap:14px;padding:14px;border-radius:18px}
+    .hero-cover{width:64px;height:86px}
+    .hero h2{font-size:19px}
+    .hero-actions{grid-column:1/-1;width:100%}
+    .hero-actions .btn{flex:1}
+    .shelf-head h1{font-size:22px}
+    .hdr{align-items:flex-start;gap:12px}
+    .hdr h1{flex:0 0 100%}
+    .tools{min-width:0;width:100%;max-width:none;gap:8px}
+    .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
+    .seg::-webkit-scrollbar{display:none}
+    .add{flex:1 1 100%;min-width:0;max-width:none}
+    .chead{gap:14px}
+    .ccover{width:104px}
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<script>
+(() => {
+  'use strict';
+
+  const APP = document.getElementById('app');
+  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
+  const comicCache = new Map();
+  // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
+  const chapterCache = new Map();
+  const prefetchPending = new Map();
+  const PREFETCHED = new Set();
+  let cleanup = null;
+
+  // 与 Worker 里的 SOURCES 对应；label 用于书架卡片上的来源角标
+  const SOURCES = {
+    msd: { label: '漫士多', readable: true, searchable: true, origin: 'https://manshiduo.org' },
+    // 异次元：搜索走自建 relay（CF 出口被源站按 IP 封），其余照常
+    ycymh: { label: '异次元', readable: true, searchable: true, origin: 'https://www.ycymh.com' },
+    wmh1234: { label: '漫画1234', readable: true, searchable: true, origin: 'https://m.wmh1234.com' },
+    // 漫画狗、图库、MangaBZ 已移除。
+    // 恢复时后端 SOURCES 和这里各补一行即可（书架里的旧条目会自动进「来源已下线」区块）。
+  };
+  const ALL = Object.keys(SOURCES);
+  // 能进「最近更新」榜的源（保留 noFeed 兼容：以后有连不上的源可以直接标）
+  const FEED_SRCS = ALL.filter((k) => !SOURCES[k].noFeed);
+  // 书架筛选（全部 / 单个源），和「搜索用哪个源」无关——搜索永远是全源聚合
+  const curFilter = () => {
+    const k = load(LS.filter, 'all');
+    return k === 'all' || SOURCES[k] ? k : 'all';
+  };
+  const setFilter = (k) => { if (k === 'all' || SOURCES[k]) save(LS.filter, k); };
+
+  /* ---------------- 工具 ---------------- */
+
+  const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+  /* ---- 图片尺寸缓存（IndexedDB） ----
+   * 每张看过的图都会记一条宽高，用来提前撑开高度、避免翻页时跳动。
+   * 这个数据只增不减，放 localStorage 迟早撑满 5MB，所以搬到 IndexedDB；
+   * 内存里留一份 Map 供渲染时同步查询。
+   */
+  const IDB_NAME = 'mk-cache';
+  const IDB_STORE = 'imgdims';
+  let dimsMap = null;
+  let dimsLoading = null;
+
+  function idbOpen() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function idbPut(key, val) {
+    idbOpen()
+      .then((db) => new Promise((res, rej) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(val, key);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      }))
+      .catch(() => {});
+  }
+
+  function dimsReady() {
+    if (dimsMap) return Promise.resolve(dimsMap);
+    if (dimsLoading) return dimsLoading;
+    dimsLoading = (async () => {
+      const map = new Map();
+      try {
+        const db = await idbOpen();
+        await new Promise((res, rej) => {
+          const rq = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).openCursor();
+          rq.onsuccess = () => {
+            const c = rq.result;
+            if (!c) return res();
+            map.set(c.key, c.value);
+            c.continue();
+          };
+          rq.onerror = () => rej(rq.error);
+        });
+      } catch {}
+      // 把以前存在 localStorage 的尺寸搬进来，然后删掉旧键
+      const old = load(LS.dims, null);
+      if (old && typeof old === 'object') {
+        for (const [k, v] of Object.entries(old)) {
+          if (!map.has(k)) { map.set(k, v); idbPut(k, v); }
+        }
+        try { localStorage.removeItem(LS.dims); } catch {}
+      }
+      dimsMap = map;
+      return map;
+    })();
+    return dimsLoading;
+  }
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // v=2 用于绕开浏览器里已缓存的旧图（图片是 immutable 长缓存）
+  const imgUrl = (u) => (u ? '/img?u=' + encodeURIComponent(u) + '&v=2' : '');
+  // 没封面时用标题首字当占位
+  const firstChar = (t) => {
+    const s = String(t || '').replace(/\s/g, '');
+    return s ? s.slice(0, 1).toUpperCase() : '?';
+  };
+
+  // 章节列表顺序：asc 正序（第 1 话在前）/ desc 倒序（最新在前），选择记在本地
+  const chOrder = () => (load(LS.order, 'asc') === 'desc' ? 'desc' : 'asc');
+
+  // 一章列表里的最大话号。用话号而不是章节条数：源站有重复上传，条数会抖，话号是单调的
+  const maxNoOf = (chs) => {
+    let m = 0;
+    for (const c of chs || []) if (typeof c.no === 'number' && c.no > m) m = c.no;
+    return m;
+  };
+
+  // 从章节名里取话号（老阅读记录没存 no 时兜底）
+  const noFromName = (name) => {
+    const t = String(name || '');
+    let m = /第\s*(\d{1,5})\s*[章话話回期节節卷]/.exec(t);
+    if (m) return Number(m[1]);
+    m = /^番外\s*(\d{1,4})/.exec(t);
+    if (m) return 9000 + Number(m[1]);
+    m = /^(\d{1,5})\s*[\s.、,，:：\-—]/.exec(t);
+    if (m) return Number(m[1]);
+    if (/^(序|楔子)/.test(t)) return 0;
+    return null;
+  };
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+  }
+
+  async function api(path) {
+    const res = await fetch(path, { headers: { accept: 'application/json' } });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) {
+      const err = new Error(data.hint || data.detail || data.error || ('HTTP ' + res.status));
+      err.code = data.error; err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async function getComic(id, src, fresh) {
+    const ck = src + ':' + id;
+    if (!fresh && comicCache.has(ck)) return comicCache.get(ck);
+    const data = await api('/api/comic?id=' + encodeURIComponent(id) + '&src=' + src);
+    comicCache.set(ck, data);
+    return data;
+  }
+
+  const normalize = (c) => ({
+    id: c.comicId || c.id,
+    src: c.src || 'msd',
+    label: c.label || (SOURCES[c.src] || SOURCES.msd).label,
+    readable: c.readable !== false,
+    origin: c.origin || (SOURCES[c.src] || SOURCES.msd).origin,
+    title: c.title || '',
+    author: c.author || '',
+    cover: c.cover || '',
+    latest: c.latest || '',
+    series: c.series || '',
+    truncated: !!c.truncated,
+    total: c.total || (c.chapters ? c.chapters.length : 0),
+    chapters: c.chapters || [],
+  });
+
+  /** 阅读进度 / 已读的键：必须带源，否则图库和漫画1234 的纯数字 ID 会互相覆盖 */
+  const itemKey = (src, id) => (src || 'msd') + ':' + id;
+
+  const shelfTitle = (s) =>
+    String(s || '').toLowerCase().replace(/[\s_\-—:：、,，.。!！?？()（）【】\[\]\/\\'"“”‘’·~～]+/g, '');
+
+  /** 源站有时一本书有两个详情页（链接不同、章节数也不同），算同一本 */
+  function sameBook(a, b) {
+    if ((a.src || 'msd') !== (b.src || 'msd')) return false;
+    if (!a.title || !b.title || shelfTitle(a.title) !== shelfTitle(b.title)) return false;
+    const aa = shelfTitle(a.author);
+    const ba = shelfTitle(b.author);
+    return !aa || !ba || aa === ba;
+  }
+
+  /** 读书架时顺手合并同源同名条目：优先保留有阅读进度的那条（章节 id 跟页面绑定，不能混着搬） */
+  function shelf() {
+    const list = load(LS.comics, []);
+    if (list.length < 2) return list;
+    const histAll = load(LS.hist, {});
+    const readAll = load(LS.read, {});
+    const updAll = load(LS.upd, {});
+    const hasProgress = (b) => !!(histAll[itemKey(b.src, b.id)] || readAll[itemKey(b.src, b.id)]);
+    const out = [];
+    let dirty = false;
+    let hDirty = false;
+    let rDirty = false;
+    let uDirty = false;
+    for (const b of list) {
+      const i = out.findIndex((x) => sameBook(x, b));
+      if (i < 0) {
+        out.push(b);
+        continue;
+      }
+      dirty = true;
+      const cur = out[i];
+      let keep = cur;
+      let drop = b;
+      if (hasProgress(b) && !hasProgress(cur)) { keep = b; drop = cur; }
+      else if (hasProgress(b) === hasProgress(cur) && (b.total || 0) > (cur.total || 0)) { keep = b; drop = cur; }
+      // 两条都读过就留在先加入的那条，阅读记录不动
+      keep.cover = keep.cover || drop.cover;
+      if (!keep.author) keep.author = drop.author;
+      keep.readable = keep.readable !== false && drop.readable !== false;
+      keep.addedAt = Math.min(keep.addedAt || Date.now(), drop.addedAt || Date.now());
+      out[i] = keep;
+      const dk = itemKey(drop.src, drop.id);
+      if (histAll[dk]) { delete histAll[dk]; hDirty = true; }
+      if (readAll[dk]) { delete readAll[dk]; rDirty = true; }
+      if (updAll[dk]) { delete updAll[dk]; uDirty = true; }
+    }
+    if (hDirty) save(LS.hist, histAll);
+    if (rDirty) save(LS.read, readAll);
+    if (uDirty) save(LS.upd, updAll);
+    if (dirty) save(LS.comics, out);
+    return out;
+  }
+
+  /** 早期版本只按漫画 ID 存进度；把老数据搬进「源:ID」键（幂等，只跑一次） */
+  function migrateLocalKeys() {
+    if (load(LS.migrated, false)) return;
+    const books = shelf();
+    for (const lsKey of [LS.hist, LS.read]) {
+      const m = load(lsKey, {});
+      let dirty = false;
+      for (const k of Object.keys(m)) {
+        if (k.includes(':')) continue;
+        const val = m[k];
+        // 同一个 ID 可能被多个源收藏：给每个源都复制一份，宁可多不可少
+        const owners = books.filter((b) => String(b.id) === k);
+        if (!owners.length) owners.push({ src: 'msd', id: k });
+        for (const b of owners) {
+          const nk = itemKey(b.src, b.id);
+          if (!m[nk]) m[nk] = val;
+        }
+        delete m[k];
+        dirty = true;
+      }
+      if (dirty) save(lsKey, m);
+    }
+    save(LS.migrated, true);
+  }
+
+  function putOnShelf(c, src) {
+    const list = shelf();
+    const s = src || 'msd';
+    let i = list.findIndex((x) => (x.src || 'msd') === s && String(x.id) === String(c.comicId));
+    const twin = i < 0 ? list.findIndex((x) => sameBook(x, { src: s, title: c.title, author: c.author })) : -1;
+    if (i >= 0) {
+      // 同一本书：刷新元数据和章节总数
+      list[i] = {
+        ...list[i],
+        title: c.title || list[i].title,
+        author: c.author || list[i].author,
+        cover: c.cover || list[i].cover,
+        total: c.total || list[i].total,
+        series: c.series || list[i].series || '',
+        readable: c.readable !== false,
+      };
+    } else if (twin >= 0) {
+      const old = list[twin];
+      const dk = itemKey(old.src, old.id);
+      const hasProgress = !!(load(LS.hist, {})[dk] || load(LS.read, {})[dk]);
+      if (hasProgress) {
+        // 已有进度：章节 id 和详情页绑定，不能换 id，只补元数据
+        list[twin] = {
+          ...old,
+          title: c.title || old.title,
+          author: c.author || old.author,
+          cover: c.cover || old.cover,
+          readable: old.readable !== false && c.readable !== false,
+        };
+      } else {
+        // 没进度：直接用本次这个链接（一般章节更全），旧链接的更新缓存作废
+        const upd = load(LS.upd, {});
+        if (upd[dk]) { delete upd[dk]; save(LS.upd, upd); }
+        list[twin] = {
+          id: c.comicId, src: s,
+          title: c.title || old.title, author: c.author || old.author,
+          cover: c.cover || old.cover, total: c.total || old.total,
+          series: c.series || old.series || '',
+          readable: c.readable !== false,
+          addedAt: old.addedAt || Date.now(),
+        };
+      }
+    } else {
+      list.unshift({
+        id: c.comicId, src: s,
+        title: c.title || '', author: c.author || '',
+        cover: c.cover || '', total: c.total || 0,
+        series: c.series || '',
+        readable: c.readable !== false,
+        addedAt: Date.now(),
+      });
+    }
+    save(LS.comics, list);
+  }
+
+  /* ---- 书架备份：导出/导入 JSON，清缓存或换设备时不用重新加书 ---- */
+
+  function exportShelf() {
+    const books = shelf();
+    if (!books.length) return toast('书架是空的，没有可导出的内容');
+    const payload = { app: 'manga-shelf', v: 1, at: new Date().toISOString(), books };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    a.href = url;
+    a.download = `manga-shelf-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${books.length} 部`);
+  }
+
+  async function importShelf(file) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const books = Array.isArray(data) ? data : data && Array.isArray(data.books) ? data.books : null;
+      if (!books) throw new Error('文件里没有 books 数组');
+      const list = shelf();
+      const seenKeys = new Set(list.map((b) => itemKey(b.src || 'msd', b.id)));
+      let added = 0;
+      let skipped = 0;
+      for (const b of books) {
+        if (!b || !b.id || !SOURCES[b.src || 'msd'] || seenKeys.has(itemKey(b.src || 'msd', b.id))) {
+          skipped++;
+          continue;
+        }
+        list.push({
+          id: String(b.id),
+          src: b.src || 'msd',
+          title: String(b.title || ''),
+          author: String(b.author || ''),
+          cover: String(b.cover || ''),
+          total: Number(b.total) || 0,
+          series: String(b.series || ''),
+          readable: b.readable !== false,
+          addedAt: Number(b.addedAt) || Date.now(),
+        });
+        seenKeys.add(itemKey(b.src || 'msd', b.id));
+        added++;
+      }
+      save(LS.comics, list);
+      toast(`导入完成：新增 ${added} 部，跳过 ${skipped} 部（重复或来源已下线）`);
+      viewHome();
+    } catch (e) {
+      toast('导入失败：' + e.message);
+    }
+  }
+
+  /** 已读记录只保留最近读过的若干部：否则书架搬了几百部之后，这个对象会把 localStorage 撑满 */
+  const READ_KEEP = 60;
+  function pruneRead(m) {
+    const keys = Object.keys(m);
+    if (keys.length <= READ_KEEP) return;
+    const hist = load(LS.hist, {});
+    const ts = (k) => (hist[k] && hist[k].ts) || 0;
+    keys.sort((a, b) => ts(b) - ts(a));
+    for (const k of keys.slice(READ_KEEP)) delete m[k];
+  }
+
+  function markRead(src, comicId, chapterId) {
+    const m = load(LS.read, {});
+    const k = itemKey(src, comicId);
+    (m[k] = m[k] || {})[chapterId] = 1;
+    pruneRead(m);
+    save(LS.read, m);
+  }
+
+  /* ---------------- 更新检查 ----------------
+   * 书架在本地只有书名封面，想知道「有没有新话」必须问 Worker（/api/updates）。
+   * 三层防打穿源站：前端 30 分钟节流 → 一次批量 20 部 → 服务端边缘缓存 15 分钟。
+   */
+
+  const UPD_BATCH = 20;
+
+  const updMap = () => load(LS.upd, {});
+
+  /** 已读到第几话：优先用阅读记录里存的 no，老记录从章节名里解析 */
+  function readNoOf(item, hist) {
+    if (!item) return 0;
+    const h = hist[itemKey(item.src || 'msd', item.id)];
+    if (!h) return 0;
+    const n = Number(h.no);
+    if (n > 0) return n;
+    const byName = noFromName(h.chapterName);
+    if (byName != null) return byName;
+    // 后记/预告这类没有话号的章节，用它在目录里的序号兜底
+    return Number(h.index) || 0;
+  }
+
+  /** 角标数字 = 离最新话还差多少（最新话号 - 已读到的话号）；0 表示已经追上最新话 */
+  function updDelta(item, u, hist) {
+    if (u && u.dead) return 0;
+    // 用「最新话号」而不是目录条数：番外/预告/后记这类没有话号的条目不算未读，
+    // 否则读到最新一话后仍会挂着 +4/+1
+    const latestNo = (u && u.maxNo) || (item && item.maxNo) || 0;
+    if (!latestNo) return 0;
+    const base = readNoOf(item, hist);
+    // 还没读过 → 整部都算未读，正好就是「离最新章还有多少」
+    const n = base ? (latestNo > base ? latestNo - base : 0) : latestNo;
+    // 71.5 这种半话按「还有 1 话」算
+    return n > 0 ? Math.ceil(n) : 0;
+  }
+
+  /** 只改角标 DOM，不重画整页：滚动位置、输入框焦点都不会丢 */
+  function paintBadges() {
+    const cards = APP.querySelectorAll('[data-card]');
+    if (!cards.length) return;
+    const upd = updMap();
+    const hist = load(LS.hist, {});
+    const byKey = new Map(shelf().map((c) => [(c.src || 'msd') + ':' + c.id, c]));
+    cards.forEach((el) => {
+      const b = el.querySelector('.upd');
+      if (!b) return;
+      const k = el.dataset.card;
+      const u = upd[k];
+      const it = byKey.get(k);
+      const t = el.querySelector('[data-total]');
+      if (t && it && it.total) t.textContent = it.total + ' 话';
+      const n = updDelta(it, u, hist);
+      if (n > 0) {
+        b.className = n > 99 ? 'upd wide' : 'upd';
+        b.textContent = n > 99 ? '99+' : '+' + n;
+        b.title = '离最新话还有 ' + n + ' 话' + (u && u.maxNo ? '（最新：' + (u.latest || '第 ' + u.maxNo + ' 话') + '）' : '');
+        b.hidden = false;
+      } else if (u && u.dead) {
+        b.className = 'upd dead';
+        b.textContent = '下架';
+        b.title = '源站已经没有这部了（可能改名/下架）';
+        b.hidden = false;
+      } else {
+        b.hidden = true;
+      }
+    });
+  }
+
+  /** 去源站核对一遍；返回「有新话」的部数。每次进书架都会调用，源站压力由服务端 15 分钟边缘缓存兜住 */
+  async function checkUpdates() {
+    const list = shelf().filter((c) => SOURCES[c.src || 'msd']);
+    if (!list.length) return 0;
+
+    const keys = list.map((c) => (c.src || 'msd') + ':' + c.id);
+    const upd = updMap();
+    for (let i = 0; i < keys.length; i += UPD_BATCH) {
+      const chunk = keys.slice(i, i + UPD_BATCH);
+      try {
+        const d = await api('/api/updates?list=' + encodeURIComponent(chunk.join(',')));
+        (d.list || []).forEach((x) => { if (x && x.key) upd[x.key] = x; });
+        save(LS.upd, upd);
+        paintBadges(); // 每批回来就补角标，不用等全部查完
+      } catch {
+        /* 这一批失败就跳过，下次进书架再试；不要让一处报错挡住其它书 */
+      }
+    }
+
+    // 顺手把书架里的话数更新成源站最新值（角标在没有 maxNo 时用 total 兜底）
+    const items = shelf();
+    let dirty = false;
+    for (const it of items) {
+      const u = upd[(it.src || 'msd') + ':' + it.id];
+      if (!u || u.dead) continue;
+      if (u.total && u.total !== it.total) { it.total = u.total; dirty = true; }
+      if (u.maxNo && u.maxNo !== it.maxNo) { it.maxNo = u.maxNo; dirty = true; }
+    }
+    if (dirty) save(LS.comics, items);
+    paintBadges();
+
+    const hist = load(LS.hist, {});
+    return items.reduce((n, it) => n + (updDelta(it, upd[(it.src || 'msd') + ':' + it.id], hist) > 0 ? 1 : 0), 0);
+  }
+
+  /* ---------------- 书架 ---------------- */
+
+  /* ---------------- 源状态 ---------------- */
+
+  // 源站出问题时后端会回这几个码，这里翻译成「是怎么回事、该怎么办」
+  const ERR_TIP = {
+    source_blocked: '这个源对本站的出口做了限制，短期内只能换源或等它放松。',
+    source_throttled: '纯限流，过几分钟刷新一下就好。',
+    source_down: '源站自己的问题，等它恢复。',
+    source_unreachable: '连不上，可能是源站宕机了。',
+    source_changed: '源站改版了，需要更新解析规则——跟我说一声，我去改。',
+    dead_link: '这一部在源站已经没了（下架或换了地址）。',
+    no_images: '这一话的图片清单是空的，源站数据问题。',
+  };
+  const errTip = (code) => ERR_TIP[code] || '等会儿重试，或换一个源。';
+
+  const OP_CN = { comic: '目录', chapter: '阅读', search: '搜索', recent: '更新榜' };
+  const FAIL_CN = {
+    source_blocked: '被源站拦了',
+    source_throttled: '被限流',
+    source_down: '源站出故障',
+    source_unreachable: '连不上',
+    source_changed: '页面结构变了',
+    recent_empty: '暂时取不到',
+    recent_failed: '暂时取不到',
+  };
+
+  /** 书架顶部的源状态条：只在真有故障时出现，异步查、不阻塞渲染 */
+  async function loadSourceWarn() {
+    let data;
+    try { data = await api('/api/sources'); } catch { return; }
+    const box = document.getElementById('srcwarn');
+    if (!box) return; // 等接口这段时间已经切到别的页面了
+    const lines = [];
+    for (const s of data.sources || []) {
+      const bad = Object.entries(s.ops || {}).filter(([, st]) => /^source_/.test(String(st)));
+      if (!bad.length) continue;
+      const parts = bad.map(([op, st]) => OP_CN[op] + FAIL_CN[st]);
+      lines.push(`${s.label}：${parts.join('、')}`);
+    }
+    if (!lines.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.className = 'srcwarn';
+    box.innerHTML =
+      lines.map((t) => `<div>${esc(t)}</div>`).join('') +
+      '<span class="dim">这是最近一次请求的结果，源站恢复后会自动消失。</span>';
+  }
+
+  /* ---------------- 页头导航 / 底部 Tab / 备份 ---------------- */
+
+  /** 全局页头：品牌「漫栈」+ 三个入口 + 搜索 + 装饰头像 */
+  function navHtml(active, q) {
+    const on = (k) => (active === k ? ' on' : '');
+    return `
+    <nav class="nav">
+      <div class="nav-in">
+        <a class="brand" href="#/"><span class="mark">栈</span><b>漫栈</b></a>
+        <div class="nav-tabs">
+          <a href="#/" class="${on('home').trim()}">书架</a>
+          <a href="#/u" class="${on('updates').trim()}">最近更新</a>
+        </div>
+        <div class="nav-search">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="navQ" value="${esc(q || '')}" placeholder="搜漫画名，或粘地址" autocomplete="off" spellcheck="false" />
+          <button type="button" class="nav-go" id="navGo">搜索</button>
+        </div>
+        <button type="button" class="nav-ico" id="navSearchIcon" aria-label="搜索">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </button>
+      </div>
+    </nav>
+    <div class="msearch" id="msearch">
+      <input id="mQ" value="${esc(q || '')}" placeholder="搜漫画名，或粘地址" autocomplete="off" spellcheck="false" />
+      <button id="mGo">搜索</button>
+    </div>`;
+  }
+
+  function tabbarHtml(active) {
+    const on = (k) => (active === k ? ' class="on"' : '');
+    return `
+    <div class="tabbar">
+      <a href="#/"${on('home')}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>
+        <span>书架</span></a>
+      <a href="#/u"${on('updates')}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+        <span>更新</span></a>
+      <button type="button" id="tabSearch"${on('search')}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>搜索</span></button>
+      <button type="button" id="tabBackup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <span>备份</span></button>
+    </div>`;
+  }
+
+  /** 绑定页头搜索与手机底部 Tab；onSearch 传了就用页面自己的提交逻辑 */
+  function bindNav(onSearch) {
+    const navQ = document.getElementById('navQ');
+    const mQ = document.getElementById('mQ');
+    const mBox = document.getElementById('msearch');
+    const run = onSearch || ((v) => {
+      const q = v.trim();
+      if (!q) return;
+      const next = '#/s/' + encodeURIComponent(q);
+      if (location.hash === next) viewHome(q);
+      else location.hash = next;
+    });
+    if (navQ) navQ.onkeydown = (e) => { if (e.key === 'Enter') run(navQ.value); };
+    const navGo = document.getElementById('navGo');
+    if (navGo) navGo.onclick = () => run(navQ.value);
+    if (mQ) mQ.onkeydown = (e) => { if (e.key === 'Enter') run(mQ.value); };
+    const mGo = document.getElementById('mGo');
+    if (mGo) mGo.onclick = () => run(mQ.value);
+    const ts = document.getElementById('tabSearch');
+    if (ts) ts.onclick = () => {
+      if (mBox) mBox.classList.add('on');
+      if (mQ) mQ.focus();
+    };
+    const si = document.getElementById('navSearchIcon');
+    if (si) si.onclick = () => {
+      if (mBox) mBox.classList.add('on');
+      if (mQ) mQ.focus();
+    };
+    const tb = document.getElementById('tabBackup');
+    if (tb) tb.onclick = openBackup;
+  }
+
+  /** 书架备份弹层：导出 / 导入都复用原逻辑 */
+  function openBackup() {
+    const m = document.createElement('div');
+    m.className = 'mask';
+    m.innerHTML = `
+      <div class="sheet">
+        <button class="btn close">关闭</button>
+        <h3>书架备份</h3>
+        <div class="sub">导出会生成一个 JSON 文件；导入是合并，不会覆盖已有的书和进度。</div>
+        <div class="cbtns">
+          <button class="btn primary" id="bkExp">导出书架</button>
+          <button class="btn" id="bkImp">导入备份</button>
+          <input type="file" id="bkFile" accept="application/json,.json" hidden />
+        </div>
+      </div>`;
+    document.body.appendChild(m);
+    const close = () => m.remove();
+    m.addEventListener('click', (e) => { if (e.target === m) close(); });
+    m.querySelector('.close').onclick = close;
+    m.querySelector('#bkExp').onclick = exportShelf;
+    const f = m.querySelector('#bkFile');
+    m.querySelector('#bkImp').onclick = () => f.click();
+    f.onchange = () => {
+      const file = f.files && f.files[0];
+      f.value = '';
+      importShelf(file);
+      close();
+    };
+  }
+
+  function viewHome(q) {
+    const searching = !!q;
+    document.title = (searching ? '搜索：' + q : '书架') + ' · 漫栈';
+    document.body.className = '';
+    window.scrollTo(0, 0);
+
+    const filter = curFilter();
+    // 只显示「源还在」的书；被移除的源留下的条目单独列在下面，给一次换源的机会
+    const all = shelf().filter((c) => SOURCES[c.src || 'msd']);
+    const orphan = shelf().filter((c) => !SOURCES[c.src || 'msd']);
+    const list = filter === 'all' ? all : all.filter((c) => (c.src || 'msd') === filter);
+    const hist = load(LS.hist, {});
+    const onlyNew = !!load('mk.onlyupd', false);
+    const sort = load('mk.sort', 'upd');
+    const upd = updMap();
+
+    // 只看有更新 / 排序：只影响展示顺序，不动存储
+    let shown = list;
+    if (onlyNew) shown = shown.filter((c) => updDelta(c, upd[itemKey(c.src, c.id)], hist) > 0);
+    if (sort === 'title') {
+      shown = shown.slice().sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN'));
+    } else if (sort === 'upd') {
+      shown = shown.slice().sort((a, b) => (upd[itemKey(b.src, b.id)] || {}).ts - (upd[itemKey(a.src, a.id)] || {}).ts || (hist[itemKey(b.src, b.id)] || {}).ts - (hist[itemKey(a.src, a.id)] || {}).ts);
+    }
+
+    const rec = Object.entries(hist)
+      .filter(([, h]) => h && h.chapterId && SOURCES[h.src || 'msd'])
+      .sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0))[0];
+
+    let heroHtml = '';
+    if (rec) {
+      const [hkey, h] = rec;
+      const hsrc = h.src || 'msd';
+      // 键是「源:ID」，老数据可能仍是纯 ID，统一从值里取，取不到再剥键
+      const cid = h.comicId || hkey.slice(hkey.indexOf(':') + 1);
+      const c = all.find((x) => x.id === cid && (x.src || 'msd') === hsrc) || {};
+      const title = h.comicTitle || c.title || cid;
+      const total = Number(h.total) || Number(c.total) || 0;
+      const rno = Number(h.no) > 0 ? Number(h.no) : (noFromName(h.chapterName) || Number(h.index) || 0);
+      const pct = total ? Math.min(100, Math.max(0, Math.round((rno / total) * 100))) : 0;
+      const left = total ? Math.max(0, total - rno) : 0;
+      const cover = c.cover ? imgUrl(c.cover) : '';
+      const readerHref = `#/r/${esc(hsrc)}/${esc(cid)}/${esc(h.chapterId)}`;
+      heroHtml = `
+      <section class="hero">
+        <a class="hero-cover${cover ? '' : ' ph'}" href="${readerHref}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(title))}</a>
+        <div class="hero-body">
+          <div class="eyebrow">继续阅读</div>
+          <h2>${esc(title)}</h2>
+          <p>读到 ${esc(h.chapterName || '未开始')}${total ? ' · 共 ' + total + ' 话' : ''}</p>
+          <div class="hero-bar"><i style="width:${pct}%"></i></div>
+          <div class="hero-meta"><span>已读 ${pct}%</span>${total ? `<span>剩 ${left} 话</span>` : ''}</div>
+        </div>
+        <div class="hero-actions">
+          <a class="btn primary" href="${readerHref}">继续阅读</a>
+          <a class="btn" href="#/c/${esc(hsrc)}/${esc(cid)}">目录</a>
+        </div>
+      </section>`;
+    }
+
+    const cards = shown.map((c) => {
+      const h = hist[itemKey(c.src, c.id)];
+      const cover = imgUrl(c.cover);
+      const cs = c.src || 'msd';
+      const meta = [c.total ? `<span data-total>${c.total} 话</span>` : '', h ? '读到 ' + esc(h.chapterName || '') : '']
+        .filter(Boolean).join(' · ');
+      return `
+      <div class="card" data-card="${esc(cs + ':' + c.id)}">
+        <b class="upd" hidden></b>
+        <a href="#/c/${esc(cs)}/${esc(c.id)}">
+          <div class="cover${cover ? '' : ' ph'}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(c.title))}</div>
+          <div class="ctitle">${esc(c.title || c.id)}</div>
+          <div class="cmeta"><span class="badge">${esc((SOURCES[cs] || SOURCES.msd).label)}</span>${meta}</div>
+        </a>
+        <button class="del" data-del="${esc(cs + ':' + c.id)}" title="从书架移除">✕</button>
+      </div>`;
+    }).join('');
+
+    // 筛选条：全部 / 每个源
+    const seg = [
+      `<button data-f="all" class="${filter === 'all' ? 'on' : ''}">全部</button>`,
+      ...ALL.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${esc(SOURCES[k].label)}</button>`),
+    ].join('');
+
+    APP.innerHTML = `
+      ${navHtml(searching ? 'search' : 'home', q)}
+      <div class="wrap">
+        <div id="srcwarn" hidden></div>
+        ${searching
+          ? `<h2 class="sec" style="margin-top:6px">“${esc(q)}”的结果 <span class="smeta" id="smeta"></span></h2>
+             <div class="grid" id="results"><div class="empty">所有源一起搜…</div></div>
+             <p class="back"><a href="#/">← 返回书架</a></p>`
+          : `${heroHtml}
+             <div class="shelf-head">
+               <div>
+                 <h1>书架 <span class="count">${shown.length}</span></h1>
+                 <p>${filter === 'all' ? '追更中的作品' : esc(SOURCES[filter].label) + ' 的作品'}</p>
+               </div>
+               <div class="shelf-tools">
+                 <button class="chip-toggle${onlyNew ? ' on' : ''}" id="onlyNew">只看有更新</button>
+                 <select class="sortsel" id="sortSel" title="排序">
+                   <option value="upd"${sort === 'upd' ? ' selected' : ''}>最近更新</option>
+                   <option value="added"${sort === 'added' ? ' selected' : ''}>添加顺序</option>
+                   <option value="title"${sort === 'title' ? ' selected' : ''}>书名</option>
+                 </select>
+                 <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
+               </div>
+             </div>
+             ${ALL.length > 1 ? `<div class="seg chips" id="seg">${seg}</div>` : ''}
+             <div class="grid">${cards || `<div class="empty">${onlyNew ? '没有检测到更新的作品。' : '书架是空的。上面搜漫画名，或粘一个漫画详情页地址。'}</div>`}</div>
+             ${orphan.length && filter === 'all'
+               ? `<h2 class="sec">来源已下线（${orphan.length}）</h2>
+                  <div class="grid">${orphan.map((c) => `
+                    <div class="card">
+                      <a href="javascript:void(0)" data-rebind="${esc((c.src || 'msd') + ':' + c.id)}">
+                        <div class="cover ph">${esc(firstChar(c.title))}</div>
+                        <div class="ctitle">${esc(c.title || c.id)}</div>
+                        <div class="cmeta"><span class="badge">源已移除</span>点这里换个源</div>
+                      </a>
+                      <button class="del" data-del="${esc((c.src || 'msd') + ':' + c.id)}" title="从书架移除">✕</button>
+                    </div>`).join('')}</div>
+                  <p class="dim" style="margin:8px 2px 0;font-size:12.5px">这些书来自已经下线的源（如思思、异次元）。点卡片会在现存的源里搜同名作品，已读进度按章节名接过去。</p>`
+               : ''}`}
+      </div>
+      ${tabbarHtml(searching ? 'search' : 'home')}`;
+
+    bindNav(submit);
+
+    const segBox = document.getElementById('seg');
+    if (segBox) segBox.onclick = (e) => {
+      const b = e.target.closest('[data-f]');
+      if (!b || b.dataset.f === filter) return;
+      setFilter(b.dataset.f);
+      if (searching) location.hash = '#/';
+      else viewHome();
+    };
+
+    const onlyBtn = document.getElementById('onlyNew');
+    if (onlyBtn) onlyBtn.onclick = () => { save('mk.onlyupd', !onlyNew); viewHome(); };
+    const sortSel = document.getElementById('sortSel');
+    if (sortSel) sortSel.onchange = () => { save('mk.sort', sortSel.value); viewHome(); };
+    const moreBtn = document.getElementById('moreBtn');
+    if (moreBtn) moreBtn.onclick = openBackup;
+
+    async function submit(v) {
+      v = (v || '').trim();
+      if (!v) return;
+
+      // 已经移除的源，给出明确答复，别让用户以为是搜索坏了
+      if (/rumanhua2\.com/i.test(v)) {
+        toast('如漫画源已移除（它的章节列表是源站自己乱的）');
+        return;
+      }
+
+      // 看起来是漫画地址 → 按域名判断是哪个源，直接进书架
+      const target = parseTarget(v);
+      if (target) {
+        // 认得出的旧源（已经下线的），别让它掉进「源站没有这一部」这种误导性报错
+        if (!SOURCES[target.src]) {
+          toast('这个源已经下线了。回书架点这部书的卡片可以换到现有的源。');
+          return;
+        }
+        try {
+          const data = await getComic(target.id, target.src, true);
+          putOnShelf(data, target.src);
+          toast('已加入书架：' + (data.title || target.id) + '（' + data.total + ' 话）');
+          location.hash = '#/c/' + target.src + '/' + target.id;
+        } catch (e) {
+          toast('添加失败：' + e.message);
+        }
+        return;
+      }
+
+      const next = '#/s/' + encodeURIComponent(v);
+      if (location.hash === next) viewHome(v);
+      else location.hash = next;
+    }
+
+
+    if (searching) {
+      const box = document.getElementById('results');
+      const meta = document.getElementById('smeta');
+      api('/api/search?q=' + encodeURIComponent(q))
+        .then((data) => {
+          const groups = data.groups || [];
+          if (meta) {
+            meta.innerHTML = groups
+              .map((g) => `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || '失败') + '</b>' : g.count + ' 条'}`)
+              .join(' · ');
+          }
+          if (!data.items || !data.items.length) {
+            const bad = groups.filter((g) => g.error);
+            box.innerHTML = '<div class="empty">' +
+              esc(bad.length
+                ? '所有源都没返回结果（' + bad.map((g) => g.label + ' ' + (FAIL_CN[g.error] || '失败')).join('；') + '）'
+                : '没搜到。换个别名或更短的关键词试试。') + '</div>';
+            return;
+          }
+          box.innerHTML = data.items.map((c) => `
+            <div class="card">
+              <a href="#/c/${esc(c.src)}/${esc(c.id)}">
+                <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+                <div class="ctitle">${esc(c.title || c.id)}</div>
+                <div class="cmeta"><span class="badge">${esc(c.label || c.src)}</span>${esc([c.author, c.latest].filter(Boolean).join(' · '))}</div>
+              </a>
+            </div>`).join('');
+        })
+        .catch((e) => {
+          box.innerHTML = `<div class="errbox">搜索失败：${esc(e.message)}</div>`;
+        });
+    }
+
+    APP.querySelectorAll('[data-rebind]').forEach((a) => {
+      a.onclick = () => {
+        const raw = a.dataset.rebind;
+        const p = raw.indexOf(':');
+        const cs = raw.slice(0, p);
+        const id = raw.slice(p + 1);
+        const item = shelf().find((x) => (x.src || 'msd') === cs && x.id === id);
+        if (!item) return;
+        // 章节列表拿不到了（源已下线），换源时按「章节名」接进度
+        openSwitch({ id: item.id, src: cs, title: item.title || '', chapters: [] });
+      };
+    });
+
+    APP.querySelectorAll('[data-del]').forEach((b) => {
+      b.onclick = (e) => {
+        e.preventDefault();
+        const raw = b.dataset.del;
+        const p = raw.indexOf(':');
+        const cs = p > 0 ? raw.slice(0, p) : 'msd';
+        const id = p > 0 ? raw.slice(p + 1) : raw;
+        if (!confirm('从书架移除这部？（阅读进度一起删掉，漫画本身不受影响）')) return;
+        save(LS.comics, shelf().filter((x) => !((x.src || 'msd') === cs && x.id === id)));
+        const hk = itemKey(cs, id);
+        const h = load(LS.hist, {});
+        delete h[hk];
+        save(LS.hist, h);
+        const rd = load(LS.read, {});
+        delete rd[hk];
+        save(LS.read, rd);
+        const upd = updMap();
+        delete upd[cs + ':' + id];
+        save(LS.upd, upd);
+        viewHome();
+      };
+    });
+
+    if (!searching && list.length) {
+      paintBadges(); // 先用上次的缓存结果把角标画出来，不等网络
+      checkUpdates().catch(() => {});
+    }
+    if (!searching) loadSourceWarn();
+  }
+
+  /* ---------------- 最近更新（全站各源） ----------------
+   * 不依赖书架：后端去各源的「最近更新」列表页抓一页，按源交叉排列。
+   * 源站没有统一时间，只有图库带「X分钟前更新」，其余按页面顺序（新→旧）。
+   */
+
+  /** 「最新话」按钮：先取一次目录拿到最后一话，再直接进阅读页（省掉在目录里找） */
+  async function openLatest(src, id, btn) {
+    if (!SOURCES[src]) return toast('这个源已经下线了');
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '打开中…';
+    try {
+      const c = normalize(await getComic(id, src));
+      const chs = c.chapters || [];
+      if (!chs.length) throw new Error('没解析到章节');
+      location.hash = '#/r/' + src + '/' + id + '/' + chs[chs.length - 1].id;
+    } catch (e) {
+      toast('打不开最新话：' + e.message);
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+
+  async function viewUpdates() {
+    document.title = '最近更新 · 漫栈';
+    document.body.className = '';
+    window.scrollTo(0, 0);
+
+    const saved = load(LS.rfilter, '');
+    const filter = FEED_SRCS.includes(saved) ? saved : FEED_SRCS[0];
+
+    APP.innerHTML = `
+      ${navHtml('updates')}
+      <div class="wrap">
+        <header class="hdr">
+          <h1>最近更新</h1>
+          <div class="tools">
+            <div class="seg" id="useg">
+              ${FEED_SRCS.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${esc(SOURCES[k].label)}</button>`).join('')}
+            </div>
+          </div>
+        </header>
+        <h2 class="sec">最新更新 <span class="smeta" id="umeta"></span></h2>
+        <div class="grid" id="ulist"><div class="empty">正在取更新榜…</div></div>
+        <p class="dim" style="margin-top:20px;font-size:12.5px">来自该源自己的「最近更新」列表，后台每 10 分钟抓一次；打开时先显示上次结果，再静默刷新。点卡片进目录。</p>
+      </div>
+      ${tabbarHtml('updates')}`;
+
+    bindNav();
+
+    document.getElementById('useg').onclick = (e) => {
+      const b = e.target.closest('[data-f]');
+      if (!b) return;
+      save(LS.rfilter, b.dataset.f);
+      viewUpdates();
+    };
+
+    const box = document.getElementById('ulist');
+    const meta = document.getElementById('umeta');
+
+    // 卡片上的「最新话」走事件委托，重画卡片不用重绑
+    box.onclick = (e) => {
+      const lt = e.target.closest('[data-latest]');
+      if (lt) {
+        e.preventDefault();
+        const raw = lt.dataset.latest;
+        const i = raw.indexOf(':');
+        openLatest(raw.slice(0, i), raw.slice(i + 1), lt);
+      }
+    };
+
+    const ago = (ms) => {
+      const m = Math.round(ms / 60000);
+      if (m < 1) return '刚刚';
+      if (m < 60) return m + ' 分钟前';
+      return Math.round(m / 60) + ' 小时前';
+    };
+
+    const paint = (data) => {
+      const groups = (data.groups || []).filter((g) => FEED_SRCS.includes(g.src));
+      const g = groups.find((x) => x.src === filter);
+      if (meta) {
+        meta.innerHTML =
+          (g ? `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || '失败') + '</b>' : g.count + ' 条'}` : '') +
+          (data.ts ? `${g ? ' · ' : ''}更新于 ${ago(Math.max(0, Date.now() - data.ts))}` : '');
+      }
+
+      const items = (data.items || []).filter((c) => c.src === filter);
+      if (!items.length) {
+        box.innerHTML = '<div class="empty">' +
+          esc(g && g.error
+            ? `${g.label}暂时取不到更新榜（${FAIL_CN[g.error] || '失败'}），过几分钟再来。`
+            : '这个源暂时没有更新条目。') + '</div>';
+        return;
+      }
+
+      const lib = new Map(shelf().map((b) => [itemKey(b.src || 'msd', b.id), b]));
+      const hist = load(LS.hist, {});
+      const upd = updMap();
+
+      box.innerHTML = items.map((c) => {
+        const k = itemKey(c.src, c.id);
+        const book = lib.get(k);
+        const n = book ? updDelta(book, upd[k], hist) : 0;
+        return `
+      <div class="card">
+        <a href="#/c/${esc(c.src)}/${esc(c.id)}">
+          <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+          <div class="ctitle">${esc(c.title || c.id)}</div>
+          <div class="cmeta">${book ? `<span class="inlib">书架${n ? ' · 还有 ' + n + ' 话' : ''}</span>` : ''}<span class="badge">${esc(c.label || (SOURCES[c.src] || {}).label || c.src)}</span>${esc([c.latest, c.time].filter(Boolean).join(' · '))}</div>
+        </a>
+        <button class="latest" data-latest="${esc(c.src)}:${esc(c.id)}">最新话</button>
+      </div>`;
+      }).join('');
+    };
+
+    // 先画上次的结果（秒开），再去拿新的；拿不到就保留旧的
+    const cached = load(LS.rfeed, null);
+    if (cached && cached.items && cached.items.length) paint(cached);
+
+    let data;
+    try {
+      data = await api('/api/recent');
+    } catch (e) {
+      if (!cached || !cached.items || !cached.items.length) {
+        box.innerHTML = `<div class="errbox">更新榜取不回来：${esc(e.message)}</div>`;
+      }
+      return;
+    }
+    save(LS.rfeed, { ts: data.ts, items: data.items, groups: data.groups });
+    paint(data);
+  }
+
+  /** 从输入里认出「这是某部漫画」：按域名判断源，取不出就返回 null（当关键词搜） */
+  function parseTarget(v) {
+    const s = String(v).trim();
+    let m = s.match(/manshiduo\.[a-z]+\/comic\/([A-Za-z0-9]+)/i);
+    if (m) return { src: 'msd', id: m[1] };
+    // 这几个源都必须先按域名认，否则会被下面 /comic/ 的通用规则误判成漫士多
+    m = s.match(/tuku\.cc\/manga-(\d+)/i);
+    if (m) return { src: 'tuku', id: m[1] };
+    m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
+    if (m) return { src: 'wmh1234', id: m[1] };
+    m = s.match(/mangabz\.com\/(\d+bz)\//i);
+    if (m) return { src: 'mangabz', id: m[1] };
+    // 异次元的漫画 id 是纯数字
+    m = s.match(/ycymh\.[a-z]+\/comic\/(\d+)/i);
+    if (m) return { src: 'ycymh', id: m[1] };
+    m = s.match(/\/comic\/([A-Za-z0-9]+)/i);
+    if (m) return { src: 'msd', id: m[1] };
+    // 只有长得像 ID 的才当 ID；漫画名里基本不会只有字母数字
+    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: 'msd', id: s };
+    return null;
+  }
+
+  /* ---------------- 目录 ---------------- */
+
+  async function viewComic(src, id) {
+    document.body.className = '';
+    window.scrollTo(0, 0);
+    document.title = '目录 · 漫栈';
+    if (!SOURCES[src]) {
+      APP.innerHTML = `${navHtml('')}<div class="wrap"><div class="topnav"><a href="#/">← 书架</a></div>
+        <div class="errbox"><b>这个源已经下线了</b><br />
+          <span class="dim">作品本身还在的话，回书架搜同名作品，或粘一个别的源的漫画地址加回来。</span></div></div>`;
+      bindNav();
+      return;
+    }
+
+    const cached = comicCache.get(src + ':' + id) || shelf().find((c) => c.id === id && (c.src || 'msd') === src);
+    // 书架里存的只有标题封面，没有章节；有章节才直接画，否则先显示载入中
+    const rendered = !!(cached && cached.chapters && cached.chapters.length);
+    if (rendered) renderComic(normalize(cached));
+    else APP.innerHTML = '<div class="rloading">载入目录…</div>';
+
+    try {
+      const data = await getComic(id, src, true);
+      document.title = (data.title || '目录') + ' · 漫栈';
+      renderComic(normalize(data));
+      if (shelf().some((c) => (c.src || 'msd') === src && (String(c.id) === String(id) || sameBook(c, { src, title: data.title, author: data.author })))) putOnShelf(data, src);
+    } catch (e) {
+      if (!rendered) {
+        APP.innerHTML = `
+        <div class="wrap">
+          <div class="topnav"><a href="#/">← 书架</a></div>
+          <div class="errbox"><b>目录取不回来</b><br />${esc(e.message)}<br />
+            <span class="dim">${esc(errTip(e.code))}</span></div>
+        </div>`;
+      } else {
+        toast('刷新目录失败：' + e.message);
+      }
+    }
+  }
+
+  // 章节格子：按当前顺序（正序/倒序）生成，切换顺序时只重画这一块，不打断滚动位置
+  function chapterCells(comic, order) {
+    const hist = load(LS.hist, {})[itemKey(comic.src, comic.id)];
+    const read = load(LS.read, {})[itemKey(comic.src, comic.id)] || {};
+    const extBase = comic.origin ? comic.origin + '/' + comic.id + '/' : '';
+    const chs = (comic.chapters || []).slice();
+    if (order === 'desc') chs.reverse();
+
+    return chs.map((ch) => {
+      const cls = ['ch', read[ch.id] ? 'done' : '', hist && hist.chapterId === ch.id ? 'cur' : '']
+        .filter(Boolean).join(' ');
+      return comic.readable
+        ? `<a class="${cls}" href="#/r/${esc(comic.src)}/${esc(comic.id)}/${esc(ch.id)}">${esc(ch.name)}</a>`
+        : `<a class="${cls}" href="${esc(extBase + ch.id + '.html')}" target="_blank" rel="noopener noreferrer">${esc(ch.name)}</a>`;
+    }).join('');
+  }
+
+  function renderComic(comic) {
+    const hist = load(LS.hist, {})[itemKey(comic.src, comic.id)];
+    const cover = imgUrl(comic.cover);
+    const chs = comic.chapters || [];
+    const extBase = comic.origin ? comic.origin + '/' + comic.id + '/' : '';
+    const order = chOrder();
+    const list = chapterCells(comic, order);
+    // 书架 = 收藏夹：只有这里点「收藏」才会进书架，光看漫画不会自动加
+    const onShelf = shelf().some((x) => (x.src || 'msd') === comic.src && (String(x.id) === String(comic.id) || sameBook(x, comic)));
+
+    const readBtn = (label, cls, chapterId) => comic.readable
+      ? `<a class="btn ${cls}" href="#/r/${esc(comic.src)}/${esc(comic.id)}/${esc(chapterId)}">${label}</a>`
+      : `<a class="btn ${cls}" href="${esc(extBase + chapterId + '.html')}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
+
+    APP.innerHTML = `
+      ${navHtml('')}
+      <div class="wrap">
+        <div class="topnav"><a href="#/">← 书架</a> · <span>${esc(comic.label)}</span></div>
+        <div class="chead">
+          <div class="ccover${cover ? '' : ' ph'}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(comic.title))}</div>
+          <div class="cinfo">
+            <h1>${esc(comic.title || comic.id)}</h1>
+            <div class="dim">${esc(comic.author || '')}${comic.total ? ' · 共 ' + comic.total + ' 话' : ''}${comic.latest ? ' · 最新：' + esc(comic.latest) : ''}</div>
+            ${hist ? `<div class="dim">上次读到 ${esc(hist.chapterName || '')}</div>` : ''}
+            <div class="cbtns">
+              ${hist && comic.readable && chs.some((c) => c.id === hist.chapterId) ? readBtn('继续阅读', 'primary', hist.chapterId) : ''}
+              ${chs.length ? readBtn('从头开始', '', chs[0].id) : ''}
+              ${chs.length ? readBtn('最新一话', '', chs[chs.length - 1].id) : ''}
+              <button class="btn" id="favBtn" title="${onShelf ? '点击取消收藏' : '收藏后，进书架会自动检查有没有新话'}">${onShelf ? '已收藏 ✓' : '＋ 收藏'}</button>
+              ${ALL.length > 1 ? '<button class="btn" id="switchBtn" title="在别的源里找同名作品，书架条目和阅读进度一起搬过去">换个源</button>' : ''}
+            </div>
+            ${comic.readable
+              ? ''
+              : `<div class="notice">${esc(comic.label)}的章节图片是浏览器里现算的，本站读不了。点章节会在新标签打开源站阅读。</div>`}
+          </div>
+        </div>
+        <div class="chsec">
+          <h2 class="sec">章节（${chs.length}${comic.truncated ? '，只列最新 200' : ''}）</h2>
+          <div class="seg mini" id="sortSeg">
+            <button data-o="asc" class="${order === 'asc' ? 'on' : ''}">正序</button>
+            <button data-o="desc" class="${order === 'desc' ? 'on' : ''}">倒序</button>
+          </div>
+        </div>
+        <div class="chlist" id="chlist">${list || '<div class="empty">没解析到章节。</div>'}</div>
+      </div>
+      ${tabbarHtml('home')}`;
+
+    bindNav();
+
+    const sb = document.getElementById('switchBtn');
+    if (sb) sb.onclick = () => openSwitch(comic);
+
+    const favBtn = document.getElementById('favBtn');
+    if (favBtn) favBtn.onclick = () => {
+      const cs = comic.src;
+      const list = shelf();
+      const mine = list.find((x) => (x.src || 'msd') === cs && (String(x.id) === String(comic.id) || sameBook(x, comic)));
+      if (mine) {
+        // 只取消收藏，阅读进度（继续阅读/已读标记）保留
+        save(LS.comics, list.filter((x) => x !== mine));
+        toast('已取消收藏（阅读进度保留）');
+      } else {
+        putOnShelf({
+          comicId: comic.id, title: comic.title, author: comic.author, cover: comic.cover,
+          total: comic.total, series: comic.series, readable: comic.readable, chapters: comic.chapters,
+        }, cs);
+        toast('已收藏，进书架会自动检查新话');
+      }
+      favBtn.textContent = mine ? '＋ 收藏' : '已收藏 ✓';
+      favBtn.title = mine ? '收藏后，进书架会自动检查有没有新话' : '点击取消收藏';
+    };
+
+    const seg = document.getElementById('sortSeg');
+    if (seg) seg.onclick = (e) => {
+      const b = e.target.closest('[data-o]');
+      if (!b || b.dataset.o === chOrder() || !chs.length) return;
+      save(LS.order, b.dataset.o);
+      const box = document.getElementById('chlist');
+      if (box) box.innerHTML = chapterCells(comic, b.dataset.o);
+      seg.querySelectorAll('[data-o]').forEach((x) => x.classList.toggle('on', x.dataset.o === b.dataset.o));
+      toast(b.dataset.o === 'desc' ? '已切到倒序：最新一话在最前' : '已切到正序：第 1 话在最前');
+    };
+  }
+
+  /* ---------------- 换源 ---------------- */
+
+  function openSwitch(comic) {
+    const others = ALL.filter((k) => k !== comic.src);
+    // 只有 searchable 的源能按名字搜；其余的只能粘地址
+    const searchable = others.filter((k) => SOURCES[k].searchable);
+    const mask = document.createElement('div');
+    mask.className = 'mask';
+    mask.innerHTML = `
+      <div class="sheet">
+        <button class="btn close" id="swClose">关闭</button>
+        <h3>「${esc(comic.title || comic.id)}」换源</h3>
+        <div class="sub">${searchable.length
+          ? `在 ${searchable.map((k) => esc(SOURCES[k].label)).join(' / ')} 里搜同名作品。选中后书架条目换成新源，已读位置按章号接过去。`
+          : '没有可搜索的源，直接用下面粘地址换过去。'}</div>
+        <div id="swBody"><div class="empty">搜索中…</div></div>
+        <div class="sub" style="margin-top:14px">搜不到就粘地址：把别的源的漫画页地址贴进来，也能直接换过去。</div>
+        <div class="add" style="margin-top:8px">
+          <input id="swPaste" placeholder="https://www.tuku.cc/manga-67635/" autocomplete="off" spellcheck="false" />
+          <button id="swGo">换过去</button>
+        </div>
+      </div>`;
+    document.body.appendChild(mask);
+
+    const close = () => mask.remove();
+    mask.onclick = (e) => { if (e.target === mask) close(); };
+    mask.querySelector('#swClose').onclick = close;
+
+    const paste = mask.querySelector('#swPaste');
+    const goBtn = mask.querySelector('#swGo');
+    const go = async () => {
+      const t = parseTarget(paste.value);
+      if (!t) { toast('没认出这是哪个源的地址'); return; }
+      goBtn.disabled = true;
+      try {
+        await doSwitch(comic, t.src, t.id);
+        close();
+      } catch (e) {
+        toast('换源失败：' + e.message);
+        goBtn.disabled = false;
+      }
+    };
+    goBtn.onclick = go;
+    paste.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+
+    const body = mask.querySelector('#swBody');
+    Promise.all(
+      searchable.map((k) =>
+        api('/api/search?q=' + encodeURIComponent(comic.title || comic.id) + '&src=' + k)
+          .then((d) => (d.items || []).map((it) => ({ ...it, src: k, label: SOURCES[k].label })))
+          .catch(() => [])
+      )
+    ).then((lists) => {
+      const items = lists.flat();
+      if (!items.length) {
+        body.innerHTML = '<div class="empty">没搜到同名作品（同名不同译名也算搜不到）。把源站的漫画页地址粘到下面试试。</div>';
+        return;
+      }
+      body.innerHTML = `<div class="grid">${items.map((c) => `
+        <div class="card">
+          <a href="javascript:void(0)" data-sw="${esc(c.src)}:${esc(c.id)}">
+            <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+            <div class="ctitle">${esc(c.title || c.id)}</div>
+            <div class="cmeta"><span class="badge">${esc(SOURCES[c.src].label)}</span>${esc(c.latest || '')}</div>
+          </a>
+        </div>`).join('')}</div>`;
+      body.querySelectorAll('[data-sw]').forEach((a) => {
+        a.onclick = async () => {
+          const cut = a.dataset.sw.indexOf(':');
+          const s = a.dataset.sw.slice(0, cut);
+          const id = a.dataset.sw.slice(cut + 1);
+          a.style.opacity = '.45';
+          try {
+            await doSwitch(comic, s, id);
+            close();
+          } catch (e) {
+            toast('换源失败：' + e.message);
+            a.style.opacity = '';
+          }
+        };
+      });
+    });
+  }
+
+  async function doSwitch(old, newSrc, newId) {
+    const data = normalize(await getComic(newId, newSrc, true));
+    const chsNew = data.chapters || [];
+    const oldById = new Map((old.chapters || []).map((c) => [c.id, c]));
+
+    // 新源里找同章号；没有就退到「不超过它的最近一话」（新源常常比旧源更旧）
+    const nearest = (ono) => {
+      if (ono == null) return null;
+      let best = null;
+      for (const c of chsNew) {
+        if (c.no == null) continue;
+        if (c.no === ono) return c;
+        if (c.no < ono && (!best || c.no > best.no)) best = c;
+      }
+      return best;
+    };
+
+    // 章号对不上时（源已下线、拿不到旧目录），从章节名里抠「第N话」再试，最后才按名字匹配
+    const numFromName = (nm) => {
+      const m = /第\s*(\d{1,4})\s*[话話章回]/.exec(String(nm || ''));
+      return m ? Number(m[1]) : null;
+    };
+    const byName = (nm) => {
+      const t = String(nm || '').trim();
+      if (!t) return null;
+      return chsNew.find((c) => c.name === t) ||
+        chsNew.find((c) => c.name && (c.name.includes(t) || t.includes(c.name))) || null;
+    };
+
+    // 阅读位置
+    const hist = load(LS.hist, {});
+    const oldKey = itemKey(old.src, old.id);
+    const newKey = itemKey(newSrc, newId);
+    const oh = hist[oldKey];
+    delete hist[oldKey];
+    if (oh) {
+      const nc =
+        nearest((oldById.get(oh.chapterId) || {}).no) ||
+        nearest(numFromName(oh.chapterName)) ||
+        byName(oh.chapterName);
+      hist[newKey] = {
+        ...oh,
+        src: newSrc,
+        comicId: newId,
+        comicTitle: data.title,
+        chapterId: nc ? nc.id : '',
+        chapterName: nc ? nc.name : oh.chapterName,
+        no: nc ? nc.no : oh.no,
+        index: nc ? chsNew.findIndex((c) => c.id === nc.id) + 1 : 0,
+        total: chsNew.length,
+        ts: Date.now(),
+      };
+    }
+    save(LS.hist, hist);
+
+    // 已读标记
+    const readAll = load(LS.read, {});
+    const or = readAll[oldKey] || {};
+    const nr = {};
+    Object.keys(or).forEach((cid) => {
+      const nc = nearest((oldById.get(cid) || {}).no);
+      if (nc) nr[nc.id] = 1;
+    });
+    delete readAll[oldKey];
+    if (Object.keys(nr).length) readAll[newKey] = nr;
+    save(LS.read, readAll);
+
+    // 书架条目换掉（保留加入时间与位置）；换源当下就以新源话号为基线，免得立刻冒角标
+    const list = shelf();
+    const i = list.findIndex((x) => (x.src || 'msd') === old.src && x.id === old.id);
+    const item = {
+      id: newId, src: newSrc,
+      title: data.title, author: data.author,
+      cover: data.cover, total: data.total,
+      series: data.series || '',
+      readable: true,
+      addedAt: i >= 0 ? list[i].addedAt : Date.now(),
+    };
+    if (i >= 0) list[i] = item;
+    else list.unshift(item);
+    save(LS.comics, list);
+
+    // 更新检查的缓存跟着条目走，旧源的摘要作废
+    const upd = updMap();
+    delete upd[old.src + ':' + old.id];
+    upd[newSrc + ':' + newId] = {
+      total: data.total, maxNo: maxNoOf(data.chapters) || data.total || 0, latest: data.latest || '', ts: Date.now(),
+    };
+    save(LS.upd, upd);
+
+    comicCache.set(newSrc + ':' + newId, data);
+    toast('已换到' + SOURCES[newSrc].label + '：' + (data.title || newId));
+    location.hash = '#/c/' + newSrc + '/' + newId;
+  }
+
+  /* ---------------- 阅读器 ---------------- */
+
+  function chapterUrl(src, comicId, chapterId, alt) {
+    let u = '/api/chapter?id=' + encodeURIComponent(chapterId) + '&src=' + src +
+      '&comic=' + encodeURIComponent(comicId);
+    // 同章号有重复上传时，把备选副本一起传过去
+    if (src === 'ycymh') u += '&alt=' + encodeURIComponent((alt || []).join(','));
+    return u;
+  }
+
+  function cacheChapter(key, data) {
+    chapterCache.set(key, data);
+    if (chapterCache.size > 30) chapterCache.delete(chapterCache.keys().next().value);
+  }
+
+  /** 预取章节清单；imgCount>0 时顺带抓前 N 张图。重复调用只发一次请求 */
+  function prefetchChapter(src, comicId, chapterId, alt, imgCount = 0) {
+    const key = itemKey(src, chapterId);
+    if (!chapterId) return;
+
+    const loadImgs = (d) => {
+      if (!imgCount) return;
+      const ik = 'img:' + key + ':' + imgCount;
+      if (PREFETCHED.has(ik)) return;
+      PREFETCHED.add(ik);
+      (d.images || []).slice(0, imgCount).forEach((s) => {
+        const im = new Image();
+        im.decoding = 'async';
+        im.src = s;
+      });
+    };
+
+    const cached = chapterCache.get(key);
+    if (cached) return loadImgs(cached);
+
+    let p = prefetchPending.get(key);
+    if (!p) {
+      p = api(chapterUrl(src, comicId, chapterId, alt))
+        .then((d) => { cacheChapter(key, d); return d; })
+        .finally(() => prefetchPending.delete(key));
+      prefetchPending.set(key, p);
+      p.catch(() => {});
+    }
+    p.then(loadImgs).catch(() => {});
+  }
+
+  async function viewReader(src, comicId, chapterId) {
+    document.body.className = 'reader-mode';
+    window.scrollTo(0, 0);
+    document.title = '阅读 · 漫栈';
+    if (!SOURCES[src]) {
+      APP.innerHTML = `<div class="wrap"><div class="topnav"><a href="#/">← 书架</a></div>
+        <div class="errbox"><b>这个源已经下线了</b><br />
+          <span class="dim">这一话来自已移除的源。回书架搜同名作品换个源接着看。</span></div></div>`;
+      return;
+    }
+
+    const chKey = itemKey(src, chapterId);
+    const cachedComic = comicCache.get(src + ':' + comicId);
+    let comic = cachedComic ? normalize(cachedComic) : null;
+    // 目录和章节并行发：目录只用于标题和上一/下一话，别再挡在章节请求前面
+    const comicP = getComic(comicId, src).then(normalize).catch(() => null);
+    const altOf = (c) => {
+      const m = c && (c.chapters || []).find((x) => x.id === chapterId);
+      return m && m.alt;
+    };
+
+    let data = chapterCache.get(chKey);
+    if (!data) {
+      APP.innerHTML = '<div class="rloading">载入中…</div>';
+      try {
+        try {
+          data = await api(chapterUrl(src, comicId, chapterId, altOf(comic)));
+        } catch (e) {
+          // 目录还没回来时拿不到 alt；等目录到了再按同章号副本试一次
+          if (!comic) comic = await comicP;
+          if (!comic) throw e;
+          data = await api(chapterUrl(src, comicId, chapterId, altOf(comic)));
+        }
+        cacheChapter(chKey, data);
+      } catch (e) {
+        const hint = e.code === 'decrypt_failed'
+          ? '密钥被源站换了。需要在浏览器里重新提取一次（我可以给你步骤）。'
+          : e.code === 'not_readable'
+            ? '这个源不支持站内阅读，只能跳回源站看。'
+            : errTip(e.code);
+        APP.innerHTML = `
+        <div class="rbar">
+          <a class="rbtn" href="#/c/${esc(src)}/${esc(comicId)}">←</a>
+          <div class="rmid"><div class="rtitle">这一章载入失败</div></div><div></div>
+        </div>
+        <div class="wrap" style="padding-top:76px">
+          <div class="errbox"><b>${esc(e.message)}</b><br />${esc(hint)}<br />
+            <span class="dim">章节 ID：<code>${esc(chapterId)}</code></span></div>
+        </div>`;
+        return;
+      }
+    }
+
+    comic = comic || await comicP;
+    // 章节地址统一带上漫画 id：异次元、漫画1234 的章节 URL 都需要它来拼
+    const chMeta = comic ? (comic.chapters || []).find((c) => c.id === chapterId) : null;
+
+    const chs = comic ? comic.chapters : [];
+    const idx = chs.findIndex((c) => c.id === chapterId);
+    const chName = data.title || (idx >= 0 ? chs[idx].name : chapterId);
+    // 源站页面给了上一/下一章就用它，没给（异次元）就按目录顺序推
+    const prevId = data.prev || (idx > 0 ? chs[idx - 1].id : null);
+    const nextId = data.next || (idx >= 0 && idx < chs.length - 1 ? chs[idx + 1].id : null);
+    const hist = load(LS.hist, {})[itemKey(src, comicId)];
+    const same = hist && hist.chapterId === chapterId;
+    const target = same && typeof hist.ratio === 'number' && hist.ratio < 0.97 ? hist.ratio : 0;
+
+    APP.innerHTML = `
+      <div class="pgbar"><i></i></div>
+      <div class="rbar">
+        <a class="rbtn" href="#/c/${esc(src)}/${esc(comicId)}" title="返回目录">←</a>
+        <div class="rmid">
+          <div class="rtitle">${esc(chName)}</div>
+          <div class="rsub">${esc(comic ? comic.title : comicId)}${idx >= 0
+            ? ' · ' + (idx + 1) + '/' + chs.length : ' · ' + data.count + ' 页'}</div>
+        </div>
+        <div class="ract">
+          <button class="rbtn" id="rSet" title="阅读设置" aria-label="阅读设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+          </button>
+          <button class="rbtn" id="rFullTop" title="全屏" aria-label="全屏">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+        </div>
+      </div>
+      <button class="side prev" id="prevSide" ${prevId ? '' : 'disabled'} title="上一章（←）" aria-label="上一章">‹</button>
+      <button class="side next" id="nextSide" ${nextId ? '' : 'disabled'} title="下一章（→）" aria-label="下一章">›</button>
+      ${data.warn === 'wrong_comic'
+        ? '<div class="notice" style="margin:10px 12px 0">这一话在源站串到了别的漫画（源站自己传错的）。可以直接看，也可以翻到下一话。</div>'
+        : data.warn === 'images_broken'
+          ? '<div class="notice" style="margin:10px 12px 0">这一话的图片在源站两个图床都取不到（源站自己缺文件），不是本站的问题，换一话试试。</div>'
+          : ''}
+      <div class="reader" id="reader"></div>
+      <div class="rbot" id="rbot">
+        <div class="rb-slider">
+          <input type="range" id="pageRange" min="0" max="1000" value="0" aria-label="阅读进度" />
+          <span class="rb-num" id="pageNum">1 / ${data.images.length || 1}</span>
+        </div>
+        <div class="rb-acts">
+          <button class="rb-act" id="bPrev" ${prevId ? '' : 'disabled'}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>上一章</span>
+          </button>
+          <button class="rb-act" id="bHome">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 10v9h12v-9"/></svg>
+            <span>首页</span>
+          </button>
+          <button class="rb-act" id="bChs" ${chs.length ? '' : 'disabled'}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+            <span>章节</span>
+          </button>
+          <button class="rb-act" id="bFull">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <span id="bFullTxt">全屏</span>
+          </button>
+          <button class="rb-act" id="bNext" ${nextId ? '' : 'disabled'}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="9 18 15 12 9 6"/></svg>
+            <span>下一章</span>
+          </button>
+        </div>
+      </div>`;
+
+    /* ---- 图片 ---- */
+    // 尺寸表不挡首屏：先用已知的，IndexedDB 读完再补上未知的
+    const dims = dimsMap;
+    const dimsP = dimsReady();
+
+    // 下一章清单 300ms 后就开始取（只是 JSON），前 6 张图等页面稳定后再抓
+    const nextMeta = nextId ? chs.find((c) => c.id === nextId) : null;
+    const prefetchNext = (n) => prefetchChapter(src, comicId, nextId, nextMeta && nextMeta.alt, n);
+    const prefetchTimers = nextId
+      ? [setTimeout(() => prefetchNext(0), 300), setTimeout(() => prefetchNext(6), 1500)]
+      : [];
+    let nextImgsPrefetched = false;
+
+    // 图片提前加载：从当前位置往后预取 4 张（约 2 屏以上），已预取过的 URL 不再重复请求
+    const preloadedImgs = new Set();
+    const preloadAhead = (n) => {
+      const end = Math.min(data.images.length, n + 3);
+      for (let i = Math.max(0, n - 1); i < end; i++) {
+        const u = data.images[i];
+        if (!u || preloadedImgs.has(u)) continue;
+        preloadedImgs.add(u);
+        const im = new Image();
+        im.decoding = 'async';
+        im.src = u;
+      }
+    };
+    const reader = document.getElementById('reader');
+    const frag = document.createDocumentFragment();
+
+    data.images.forEach((src, i) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'pwrap';
+      const im = document.createElement('img');
+      im.src = src;
+      im.alt = String(i + 1);
+      im.loading = i < 3 ? 'eager' : 'lazy';
+      if (i === 0) im.fetchPriority = 'high';
+      im.decoding = 'async';
+      im.dataset.dsrc = src;
+      const d = dims && dims.get(src);
+      if (d) im.style.aspectRatio = d[0] + ' / ' + d[1];
+
+      im.addEventListener('load', () => {
+        if (!d) {
+          const v = [im.naturalWidth, im.naturalHeight];
+          if (dims) dims.set(src, v);
+          if (dimsMap) dimsMap.set(src, v);
+          idbPut(src, v);
+        }
+        reapply();
+      });
+      im.addEventListener('error', () => {
+        if (im.dataset.retry) { wrap.classList.add('err'); return; }
+        im.dataset.retry = '1';
+        setTimeout(() => { im.src = src; }, 1200);
+      });
+      wrap.appendChild(im);
+      wrap.addEventListener('click', () => {
+        if (!wrap.classList.contains('err')) return;
+        wrap.classList.remove('err');
+        delete im.dataset.retry;
+        im.src = src;
+      });
+      frag.appendChild(wrap);
+    });
+    reader.appendChild(frag);
+    preloadAhead(1);
+
+    // 尺寸表晚到时补上比例，避免图片加载前的空白高度
+    dimsP.then((m) => {
+      if (!m) return;
+      reader.querySelectorAll('img[data-dsrc]').forEach((im) => {
+        if (im.style.aspectRatio) return;
+        const v = m.get(im.dataset.dsrc) ||
+          (im.complete && im.naturalWidth ? [im.naturalWidth, im.naturalHeight] : null);
+        if (v) im.style.aspectRatio = v[0] + ' / ' + v[1];
+      });
+    });
+
+    /* ---- 进度与位置 ---- */
+    const bar = document.querySelector('.pgbar i');
+    const ratioNow = () => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      return max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    };
+
+    let readMarked = false;
+    function persist() {
+      const r = ratioNow();
+      const hs = load(LS.hist, {});
+      hs[itemKey(src, comicId)] = {
+        chapterId: chapterId,
+        chapterName: chName,
+        no: chMeta ? chMeta.no : noFromName(chName),
+        comicTitle: comic ? comic.title : '',
+        comicId: comicId,
+        src: src,
+        index: idx + 1,
+        total: chs.length,
+        ratio: r,
+        ts: Date.now(),
+      };
+      save(LS.hist, hs);
+      if (r > 0.9 && !readMarked) { readMarked = true; markRead(src, comicId, chapterId); }
+    }
+
+    let userMoved = false;
+    const onIntent = () => { userMoved = true; };
+    const reapply = () => {
+      if (userMoved || target <= 0) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      if (max > 0) window.scrollTo(0, Math.round(target * max));
+    };
+
+    let lastPersist = 0;
+    const onScroll = () => {
+      const r = ratioNow();
+      bar.style.transform = 'scaleX(' + r + ')';
+      updateSlider();
+      // 读到一半就提前抓下一章的前几张图，不要等翻页时才现拉
+      if (nextId && r > 0.55 && !nextImgsPrefetched) {
+        nextImgsPrefetched = true;
+        prefetchNext(6);
+      }
+      const now = Date.now();
+      if (now - lastPersist > 1200) { lastPersist = now; persist(); }
+    };
+
+    const go = (id) => { persist(); location.hash = '#/r/' + src + '/' + comicId + '/' + id; };
+
+    const onKey = (e) => {
+      const tag = e.target && e.target.tagName;
+      if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') { if (prevId) { e.preventDefault(); go(prevId); } }
+      else if (e.key === 'ArrowRight') { if (nextId) { e.preventDefault(); go(nextId); } }
+      else if (e.key === 'Escape') { location.hash = '#/c/' + src + '/' + comicId; }
+    };
+
+    // 翻章入口：底部控制条 + 宽屏两侧浮动按钮，都走同一个 go()
+    const bind = (id, target) => {
+      const el = document.getElementById(id);
+      if (el && target) el.onclick = () => go(target);
+    };
+    bind('bPrev', prevId); bind('bNext', nextId);
+    bind('prevSide', prevId); bind('nextSide', nextId);
+
+    /* ---- 点按画面：显示 / 隐藏顶部栏和翻章按钮 ---- */
+    let uiTimer = 0;
+    const showUI = () => {
+      document.body.classList.remove('ui-hidden');
+      clearTimeout(uiTimer);
+      uiTimer = setTimeout(() => document.body.classList.add('ui-hidden'), 3600);
+    };
+    const hideUI = () => { clearTimeout(uiTimer); document.body.classList.add('ui-hidden'); };
+    const toggleUI = () => {
+      if (document.body.classList.contains('ui-hidden')) showUI();
+      else hideUI();
+    };
+    let tapX = 0, tapY = 0, tapT = 0;
+    const onTapDown = (e) => { tapX = e.clientX; tapY = e.clientY; tapT = Date.now(); };
+    const onTapUp = (e) => {
+      if (e.button) return;
+      if (Date.now() - tapT > 420) return;
+      if (Math.abs(e.clientX - tapX) + Math.abs(e.clientY - tapY) > 14) return;
+      if (e.target.closest('.pwrap.err')) return;            // 这页没取到图时，点一下是重试
+      if (String(window.getSelection() || '').length) return; // 正在选文字
+      toggleUI();
+    };
+    reader.addEventListener('pointerdown', onTapDown);
+    reader.addEventListener('pointerup', onTapUp);
+    showUI();
+    if (!load('mk.taphint', false)) {
+      setTimeout(() => { toast('点按画面可显示 / 隐藏菜单'); save('mk.taphint', true); }, 900);
+    }
+
+    /* ---- 底部控制条：页码滑条 + 章节操作 ---- */
+    const rbot = document.getElementById('rbot');
+    const pageRange = document.getElementById('pageRange');
+    const pageNum = document.getElementById('pageNum');
+
+    function pageInfo() {
+      const list = [...reader.querySelectorAll('.pwrap')];
+      const y = window.scrollY + 10;
+      let n = 1;
+      for (let i = 0; i < list.length; i++) {
+        const top = list[i].getBoundingClientRect().top + window.scrollY;
+        if (top <= y) n = i + 1; else break;
+      }
+      return [n, list.length || 1];
+    }
+    function updateSlider() {
+      const [n, total] = pageInfo();
+      if (pageNum) pageNum.textContent = n + ' / ' + total;
+      if (pageRange) pageRange.value = String(Math.round(ratioNow() * 1000));
+      preloadAhead(n);
+    }
+    if (pageRange) {
+      pageRange.oninput = () => {
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        window.scrollTo(0, Math.round((Number(pageRange.value) / 1000) * Math.max(0, max)));
+        const [n, total] = pageInfo();
+        if (pageNum) pageNum.textContent = n + ' / ' + total;
+      };
+      pageRange.onchange = updateSlider;
+    }
+    // 拖滑条时别让控制条自动收起来
+    if (rbot) {
+      rbot.addEventListener('pointerdown', () => clearTimeout(uiTimer));
+      rbot.addEventListener('pointerup', showUI);
+    }
+
+    const bHome = document.getElementById('bHome');
+    if (bHome) bHome.onclick = () => { persist(); location.hash = '#/'; };
+
+    const bChs = document.getElementById('bChs');
+    if (bChs) bChs.onclick = () => {
+      const m = document.createElement('div');
+      m.className = 'mask';
+      m.innerHTML = `<div class="sheet">
+        <button class="btn close">关闭</button>
+        <h3>章节 <span class="dim" style="font-weight:400">共 ${chs.length} 话</span></h3>
+        <div class="chsheet">${chs.map((c) => `<button class="ch${c.id === chapterId ? ' cur' : ''}" data-cid="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+      </div>`;
+      document.body.appendChild(m);
+      const close = () => m.remove();
+      m.addEventListener('click', (e) => { if (e.target === m) close(); });
+      m.querySelector('.close').onclick = close;
+      m.querySelectorAll('[data-cid]').forEach((b) => {
+        b.onclick = () => { close(); persist(); location.hash = '#/r/' + src + '/' + comicId + '/' + b.dataset.cid; };
+      });
+      const cur = m.querySelector('.ch.cur');
+      if (cur) cur.scrollIntoView({ block: 'center' });
+    };
+
+    const bFull = document.getElementById('bFull');
+    const onFs = () => {
+      const t = document.getElementById('bFullTxt');
+      if (t) t.textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+    };
+    const toggleFull = async () => {
+      try {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+        else await document.exitFullscreen();
+      } catch { toast('这个浏览器不支持全屏'); }
+    };
+    if (bFull) bFull.onclick = toggleFull;
+    const rFullTop = document.getElementById('rFullTop');
+    if (rFullTop) rFullTop.onclick = toggleFull;
+    document.addEventListener('fullscreenchange', onFs);
+
+    /* ---- 阅读设置：图片宽度 / 背景，记住选择 ---- */
+    let rw = load('mk.rw', 'normal');
+    let rbg = load('mk.rbg', 'dark');
+    const applyLook = () => {
+      document.body.classList.remove('rw-narrow', 'rw-normal', 'rw-wide', 'rbg-dark', 'rbg-black', 'rbg-paper');
+      document.body.classList.add('rw-' + rw, 'rbg-' + rbg);
+    };
+    applyLook();
+
+    const openSet = () => {
+      const seg = (key, cur, items) => `<div class="seg" data-seg="${key}">${
+        items.map(([k, t]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+      const m = document.createElement('div');
+      m.className = 'mask';
+      m.innerHTML = `<div class="sheet">
+        <button class="btn close">关闭</button>
+        <h3>阅读设置</h3>
+        <div class="setrow"><span>图片宽度</span>${seg('rw', rw,
+          [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']])}</div>
+        <div class="setrow"><span>阅读背景</span>${seg('bg', rbg,
+          [['dark', '深蓝'], ['black', '纯黑'], ['paper', '米白']])}</div>
+      </div>`;
+      document.body.appendChild(m);
+      const close = () => m.remove();
+      m.addEventListener('click', (e) => { if (e.target === m) close(); });
+      m.querySelector('.close').onclick = close;
+      m.querySelectorAll('[data-seg="rw"] button').forEach((b) => {
+        b.onclick = () => {
+          rw = b.dataset.k; save('mk.rw', rw);
+          m.querySelectorAll('[data-seg="rw"] button').forEach((x) => x.classList.toggle('on', x === b));
+          applyLook(); updateSlider();
+        };
+      });
+      m.querySelectorAll('[data-seg="bg"] button').forEach((b) => {
+        b.onclick = () => {
+          rbg = b.dataset.k; save('mk.rbg', rbg);
+          m.querySelectorAll('[data-seg="bg"] button').forEach((x) => x.classList.toggle('on', x === b));
+          applyLook();
+        };
+      });
+    };
+    const rSet = document.getElementById('rSet');
+    if (rSet) rSet.onclick = openSet;
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('wheel', onIntent, { passive: true });
+    window.addEventListener('touchstart', onIntent, { passive: true });
+
+    const onVis = () => { if (document.visibilityState === 'hidden') persist(); };
+    const onUnload = () => persist();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('beforeunload', onUnload);
+
+    if (target > 0) {
+      requestAnimationFrame(() => { bar.style.transform = 'scaleX(' + target + ')'; reapply(); });
+      [160, 420, 900, 1600, 2600, 4000].forEach((t) => setTimeout(reapply, t));
+    }
+
+    cleanup = () => {
+      persist();
+      prefetchTimers.forEach(clearTimeout);
+      clearTimeout(uiTimer);
+      document.body.classList.remove('ui-hidden', 'rw-narrow', 'rw-normal', 'rw-wide',
+        'rbg-dark', 'rbg-black', 'rbg-paper');
+      reader.removeEventListener('pointerdown', onTapDown);
+      reader.removeEventListener('pointerup', onTapUp);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('wheel', onIntent);
+      window.removeEventListener('touchstart', onIntent);
+      document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('fullscreenchange', onFs);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }
+
+  /* ---------------- 路由 ---------------- */
+
+  function route() {
+    if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
+    const parts = location.hash.replace(/^#/, '').split('/').filter(Boolean);
+    let p;
+    if (parts[0] === 'r' && parts[1] && parts[2] && parts[3]) p = viewReader(parts[1], parts[2], parts[3]);
+    else if (parts[0] === 'u') p = viewUpdates();
+    else if (parts[0] === 'c' && parts[1] && parts[2]) p = viewComic(parts[1], parts[2]);
+    else if (parts[0] === 'c' && parts[1]) p = viewComic('msd', parts[1]);
+    else if (parts[0] === 's') p = viewHome(decodeURIComponent(parts.slice(1).join('/')));
+    else p = viewHome();
+    Promise.resolve(p).catch((e) => {
+      APP.innerHTML = `<div class="wrap"><div class="errbox"><b>出错了</b><br />${esc(e.message)}</div></div>`;
+    });
+  }
+
+  window.addEventListener('hashchange', route);
+  migrateLocalKeys();
+  // 历史遗留的超量已读记录，开页面时顺手收一次
+  const oldRead = load(LS.read, {});
+  if (Object.keys(oldRead).length > READ_KEEP) {
+    pruneRead(oldRead);
+    save(LS.read, oldRead);
+  }
+  // 注册 Service Worker：在线时缓存页面壳，断网时还能打开书架（本机调试也允许）
+  if ('serviceWorker' in navigator &&
+      (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  route();
+})();
+</script>
+</body>
+</html>

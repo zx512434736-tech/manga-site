@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>漫画网站 · UI 方向评审</title>
+<style>
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:#07080c;color:#e8ecf4;
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+  /* ---------- 评审工具条 ---------- */
+  .reviewbar{
+    position:sticky;top:0;z-index:100;display:flex;align-items:center;gap:20px;flex-wrap:wrap;
+    padding:12px 24px;background:rgba(8,9,13,.88);border-bottom:1px solid #1d2028;
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  }
+  .rb-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .rb-left .dot{width:8px;height:8px;border-radius:50%;background:#5eead4;box-shadow:0 0 12px #5eead4;flex:none}
+  .rb-left b{font-size:13.5px;letter-spacing:.02em;white-space:nowrap}
+  .rb-sub{font-size:11.5px;color:#7c8494;white-space:nowrap}
+  .rb-mid{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .switch{display:flex;background:#11141b;border:1px solid #242832;border-radius:999px;padding:3px}
+  .switch button{padding:6px 14px;border-radius:999px;font-size:12px;color:#8b93a3;transition:.15s}
+  .switch button:hover{color:#fff}
+  .switch button.on{background:#e9edf5;color:#0b0d12;font-weight:600}
+  .tool-btn{
+    height:32px;padding:0 14px;border:1px solid #2a2f3a;border-radius:999px;
+    font-size:12px;color:#aeb7c6;transition:.15s;white-space:nowrap;
+  }
+  .tool-btn:hover{border-color:#5eead4;color:#fff}
+  .tool-btn.on{background:#5eead4;border-color:#5eead4;color:#06121a;font-weight:700}
+
+  /* ---------- 方案外框 ---------- */
+  main{display:flex;flex-direction:column;gap:46px;padding:34px 24px 90px}
+  .case{width:min(1180px,100%);margin:0 auto}
+  .case-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:14px}
+  .case-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .tag{
+    display:inline-block;padding:3px 9px;border-radius:999px;background:#161a22;border:1px solid #2a2f3a;
+    color:#9aa4b6;font-size:10.5px;letter-spacing:.12em;font-weight:700;
+  }
+  .case-head h2{margin:0;font-size:19px;letter-spacing:.02em}
+  .case-head p{margin:0 0 2px;color:#7f8797;font-size:12px;max-width:520px;text-align:right}
+  .swatches{display:flex;gap:5px;margin-left:2px}
+  .sw{width:12px;height:12px;border-radius:50%;border:1px solid rgba(255,255,255,.16)}
+  .frame{
+    width:100%;border-radius:20px;overflow:hidden;border:1px solid #23262e;
+    box-shadow:0 34px 90px rgba(0,0,0,.5);background:#000;
+    transition:width .28s cubic-bezier(.2,.8,.2,1);
+  }
+  .notes{display:flex;gap:10px;margin:14px 0 0;padding:0;list-style:none;flex-wrap:wrap}
+  .notes li{font-size:11.5px;color:#8992a3;background:#0e1016;border:1px solid #1d2028;border-radius:8px;padding:7px 11px}
+
+  /* ---------- 通用 App 结构 ---------- */
+  .app{min-height:780px;background:var(--bg);color:var(--text);font-family:var(--font-body);position:relative;isolation:isolate}
+  .nav{
+    height:58px;display:flex;align-items:center;gap:24px;padding:0 24px;position:relative;z-index:5;
+    border-bottom:1px solid var(--line);background:var(--nav-bg);
+    -webkit-backdrop-filter:var(--nav-blur);backdrop-filter:var(--nav-blur);
+  }
+  .brand{display:flex;align-items:center;gap:10px;flex:none}
+  .brand .mark{
+    width:27px;height:27px;border-radius:8px;display:grid;place-items:center;
+    background:var(--mark-bg);color:var(--mark-ink);font-weight:800;font-size:13.5px;
+    box-shadow:var(--mark-shadow);
+  }
+  .brand b{font-family:var(--font-head);font-size:15px;letter-spacing:.03em;white-space:nowrap}
+  .tabs{display:flex;gap:3px}
+  .tabs a{padding:6px 12px;border-radius:999px;color:var(--muted);font-size:12.5px;transition:.15s;white-space:nowrap}
+  .tabs a:hover{color:var(--text)}
+  .tabs a.on{background:var(--tab-on);color:var(--text);font-weight:600}
+  .nav-right{margin-left:auto;display:flex;align-items:center;gap:12px;min-width:0}
+  .search{
+    display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;min-width:240px;
+    border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted);font-size:12px;
+  }
+  .search svg{opacity:.7;flex:none}
+  .search kbd{
+    margin-left:auto;font-size:10px;font-family:inherit;color:var(--muted);
+    border:1px solid var(--line);border-radius:4px;padding:0 4px;line-height:15px;
+  }
+  .avatar{width:28px;height:28px;border-radius:50%;background:var(--avatar);flex:none;border:1px solid var(--line)}
+
+  .view{padding:26px 24px 44px}
+  .view[hidden]{display:none}
+
+  /* ---------- 继续阅读 ---------- */
+  .hero{
+    display:grid;grid-template-columns:86px 1fr auto;gap:20px;align-items:center;
+    padding:18px;border:1px solid var(--line);border-radius:var(--hero-r);
+    background:var(--hero-bg);position:relative;overflow:hidden;
+  }
+  .hero::before{
+    content:"";position:absolute;inset:-40% -10% auto auto;width:420px;height:260px;
+    background:var(--hero-glow);opacity:.9;pointer-events:none;
+  }
+  .hero-cover{
+    width:86px;height:115px;border-radius:10px;overflow:hidden;position:relative;
+    background-color:var(--surface2);box-shadow:0 14px 34px rgba(0,0,0,.42);
+    border:1px solid var(--line);z-index:1;
+  }
+
+  /* ---------- 封面插画（纯 CSS，无外链） ---------- */
+  .art{position:absolute;inset:0;overflow:hidden;background:var(--art-bg,#1a2230)}
+  .art b{
+    position:absolute;left:9%;bottom:6%;font-family:var(--font-head);font-size:58px;line-height:.9;
+    color:rgba(255,255,255,.95);font-weight:700;text-shadow:0 6px 24px rgba(0,0,0,.4);
+  }
+  .art i{
+    position:absolute;left:11%;top:8%;writing-mode:vertical-rl;font-style:normal;
+    font-size:8px;letter-spacing:.3em;color:rgba(255,255,255,.55);text-transform:uppercase;
+  }
+  .art.a1{background:radial-gradient(120% 80% at 82% 8%,rgba(240,149,90,.55),transparent 55%),linear-gradient(160deg,#0d3034,#07161c 68%)}
+  .art.a1::before{content:"";position:absolute;width:160px;height:160px;border-radius:50%;right:-46px;top:-34px;border:1px solid rgba(240,149,90,.6);box-shadow:0 0 44px rgba(240,149,90,.25)}
+  .art.a2{background:radial-gradient(100% 70% at 18% 0%,rgba(255,138,138,.52),transparent 60%),linear-gradient(160deg,#3d2142,#141225 72%)}
+  .art.a2::before{content:"";position:absolute;width:118px;height:118px;border-radius:50%;left:52%;top:26%;transform:translate(-50%,-50%);border:9px double rgba(255,255,255,.26)}
+  .art.a3{background:radial-gradient(100% 70% at 76% 14%,rgba(247,210,140,.55),transparent 56%),linear-gradient(165deg,#1d3a34,#0a1615 72%)}
+  .art.a3::before{content:"";position:absolute;left:-20%;right:-20%;bottom:16%;height:48%;background:linear-gradient(180deg,transparent,rgba(255,255,255,.14));clip-path:polygon(0 100%,18% 42%,34% 70%,52% 22%,70% 62%,86% 34%,100% 100%)}
+  .art.a4{background:radial-gradient(80% 60% at 70% 18%,rgba(120,170,255,.6),transparent 60%),linear-gradient(160deg,#131c3d,#070a18 72%)}
+  .art.a4::before{content:"";position:absolute;width:2px;height:72%;left:62%;top:8%;background:linear-gradient(180deg,transparent,rgba(200,225,255,.95),transparent);transform:rotate(28deg);box-shadow:0 0 20px rgba(160,200,255,.7)}
+  .art.a5{background:linear-gradient(150deg,#2a0f2e,#0a1226 62%),radial-gradient(60% 50% at 18% 82%,rgba(94,234,212,.35),transparent 60%)}
+  .art.a5::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(105deg,transparent 0 9px,rgba(255,92,173,.16) 9px 10px)}
+  .art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(4,6,10,.55))}
+
+  .eyebrow{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);font-weight:800}
+  .hero-body{min-width:0;position:relative;z-index:1}
+  .hero h1{font-family:var(--font-head);font-size:25px;line-height:1.2;margin:4px 0 3px;letter-spacing:.01em}
+  .hero p{margin:0;color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar{height:4px;border-radius:99px;background:var(--track);margin:14px 0 7px;overflow:hidden;max-width:420px}
+  .bar i{display:block;height:100%;border-radius:99px;background:var(--accent)}
+  .hero-meta{display:flex;gap:12px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .hero-actions{display:flex;gap:9px;flex-wrap:wrap;position:relative;z-index:1}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    height:36px;padding:0 16px;border-radius:9px;border:1px solid var(--line);
+    background:var(--surface2);color:var(--text);font-size:12.5px;white-space:nowrap;transition:.15s;
+  }
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+  .btn.primary:hover{filter:brightness(1.05)}
+  .btn.ghost{background:transparent}
+
+  /* ---------- 书架头部 ---------- */
+  .shelf-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin:30px 0 14px}
+  .shelf-head h1{font-family:var(--font-head);font-size:27px;margin:0;line-height:1.1;letter-spacing:.01em}
+  .shelf-head h1 .count{
+    display:inline-block;vertical-align:6px;margin-left:7px;padding:1px 7px;border-radius:999px;
+    background:var(--surface2);border:1px solid var(--line);color:var(--muted);
+    font-family:var(--font-body);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;
+  }
+  .shelf-head p{margin:5px 0 0;color:var(--muted);font-size:11.5px}
+  .tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .chip-toggle{
+    height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);
+    color:var(--muted);font-size:11.5px;background:var(--surface);transition:.15s;
+  }
+  .chip-toggle.on{border-color:var(--accent);color:var(--accent);background:var(--accent-weak)}
+  .select{
+    height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:8px;
+    border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:11.5px;
+  }
+  .iconbtn{
+    width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);
+    color:var(--muted);display:grid;place-items:center;font-size:14px;letter-spacing:1px;
+  }
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:18px}
+  .chip{
+    padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);
+    color:var(--muted);font-size:11.5px;transition:.15s;
+  }
+  .chip:hover{color:var(--text)}
+  .chip.on{background:var(--chip-on-bg);color:var(--chip-on-ink);border-color:var(--chip-on-bg);font-weight:600}
+
+  /* ---------- 书架卡片 ---------- */
+  .books{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:17px}
+  .book{min-width:0}
+  .bcover{
+    position:relative;aspect-ratio:3/4;border-radius:var(--cover-r);overflow:hidden;
+    background-color:var(--surface2);
+    border:1px solid var(--cover-line);box-shadow:var(--cover-shadow);
+    transition:transform .18s var(--ease),box-shadow .18s var(--ease);
+  }
+  .book:hover .bcover{transform:translateY(-3px);box-shadow:var(--cover-shadow-hover)}
+  .badge{
+    position:absolute;left:8px;top:8px;z-index:2;min-width:24px;height:20px;padding:0 7px;
+    display:inline-flex;align-items:center;justify-content:center;border-radius:var(--badge-r);
+    background:var(--badge-bg);color:var(--badge-ink);font-size:10.5px;font-weight:800;
+    letter-spacing:.02em;font-variant-numeric:tabular-nums;box-shadow:var(--badge-shadow);
+  }
+  .badge.zero{background:transparent;border:1px solid rgba(255,255,255,.28);color:#fff;box-shadow:none}
+  .newdot{
+    position:absolute;right:8px;top:8px;z-index:2;width:8px;height:8px;border-radius:50%;
+    background:var(--new);box-shadow:0 0 0 3px var(--new-weak);
+  }
+  .src{
+    position:absolute;left:8px;bottom:9px;z-index:2;padding:2px 7px;border-radius:999px;
+    background:rgba(6,8,12,.58);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+    color:#eef2f9;font-size:10px;letter-spacing:.02em;
+  }
+  .kebab{
+    position:absolute;right:7px;bottom:7px;z-index:2;width:24px;height:24px;border-radius:50%;
+    background:rgba(6,8,12,.5);color:#fff;font-size:13px;line-height:1;display:grid;place-items:center;
+    opacity:.75;transition:.15s;
+  }
+  .book:hover .kebab{opacity:1}
+  .pbar{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.14);z-index:2}
+  .pbar i{display:block;height:100%;background:var(--accent)}
+  .book h3{
+    font-size:13px;line-height:1.4;margin:9px 0 2px;min-height:36px;font-weight:600;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .bmeta{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bleft{
+    margin-top:1px;font-size:11px;color:var(--accent);font-weight:700;
+    font-variant-numeric:tabular-nums;
+  }
+  .bleft.zero{color:var(--muted);font-weight:500}
+
+  /* ---------- 目录页 ---------- */
+  .crumb{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11.5px;margin-bottom:18px}
+  .crumb b{color:var(--text);font-weight:500}
+  .chead{display:grid;grid-template-columns:142px 1fr;gap:24px;align-items:start}
+  .ccover{
+    width:142px;aspect-ratio:3/4;border-radius:var(--cover-r);overflow:hidden;position:relative;
+    background-color:var(--surface2);border:1px solid var(--cover-line);
+    box-shadow:var(--cover-shadow);
+  }
+  .cinfo h1{font-family:var(--font-head);font-size:29px;line-height:1.18;margin:2px 0 5px}
+  .by{margin:0 0 13px;color:var(--muted);font-size:12px}
+  .pills{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:16px}
+  .pill{
+    padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--surface);
+    color:var(--muted);font-size:10.5px;
+  }
+  .pill.hot{color:var(--accent);border-color:var(--accent);background:var(--accent-weak)}
+  .cbtns{display:flex;gap:9px;flex-wrap:wrap}
+  .chtools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:27px 0 13px}
+  .seg{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--surface);gap:2px}
+  .seg button{padding:4px 10px;border-radius:6px;font-size:11px;color:var(--muted)}
+  .seg button.on{background:var(--surface2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+  .chsearch{
+    flex:1;min-width:200px;height:32px;padding:0 11px;border-radius:8px;
+    border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:11.5px;
+  }
+  .chapters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .chapter{
+    display:flex;align-items:center;gap:8px;min-height:42px;padding:0 11px;
+    border:1px solid var(--line);border-radius:var(--ch-r);background:var(--surface);
+    font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:.15s;
+  }
+  .chapter:hover{border-color:var(--accent)}
+  .chapter .n{color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums;flex:none}
+  .chapter.done{color:var(--muted);opacity:.55}
+  .chapter.done .n{color:var(--ok)}
+  .chapter.cur{border-color:var(--accent);background:var(--accent-weak);color:var(--accent);font-weight:600}
+  .chapter .fresh{margin-left:auto;font-size:9.5px;color:var(--new);font-weight:700;flex:none}
+  .cnote{margin-top:14px;font-size:11px;color:var(--muted)}
+
+  /* ---------- 阅读器 ---------- */
+  .view-reader{padding:0;height:780px;overflow:hidden;position:relative;background:var(--reader-bg)}
+  .rpages{
+    height:100%;overflow:auto;padding:70px 0 92px;display:flex;flex-direction:column;
+    align-items:center;gap:10px;scrollbar-width:none;
+  }
+  .rpages::-webkit-scrollbar{display:none}
+  .page-sheet{
+    width:min(620px,84%);aspect-ratio:3/4;padding:8px;background:#faf9f5;
+    box-shadow:var(--page-shadow);display:grid;grid-template-columns:1.15fr .85fr;
+    grid-template-rows:1.1fr .9fr .66fr;gap:6px;
+  }
+  .page-sheet .panel{
+    position:relative;overflow:hidden;background:#dcdad2;border:1.5px solid #191a1d;
+  }
+  .page-sheet .panel::before{
+    content:"";position:absolute;inset:0;
+    background:repeating-radial-gradient(circle at 22% 32%,rgba(20,20,20,.16) 0 1px,transparent 1px 4px),
+      linear-gradient(145deg,#cfcdc5,#f1efe8);
+  }
+  .page-sheet .panel.ink{background:#17181b}
+  .page-sheet .panel.ink::before{
+    background:repeating-linear-gradient(112deg,transparent 0 6px,rgba(255,255,255,.16) 6px 7px),
+      radial-gradient(80% 80% at 50% 40%,rgba(255,255,255,.14),transparent 60%),#17181b;
+  }
+  .page-sheet .panel.wide{grid-column:1/-1}
+  .page-sheet .panel.tall{grid-row:span 2}
+  .page-sheet .bubble{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:62px;height:42px;border-radius:50%;background:#fff;border:1.5px solid #191a1d;
+    display:grid;place-items:center;font-size:13px;letter-spacing:2px;color:#191a1d;font-weight:700;
+  }
+  .page-sheet .bubble::after{
+    content:"";position:absolute;bottom:-9px;left:16px;border:6px solid transparent;border-top-color:#191a1d;
+  }
+  .page-sheet .cap{
+    position:absolute;right:7px;bottom:6px;font-size:7px;color:rgba(25,26,29,.55);letter-spacing:.1em;
+  }
+  .rchrome{
+    position:absolute;left:0;right:0;top:0;z-index:3;height:54px;display:flex;align-items:center;gap:12px;
+    padding:0 16px;background:var(--chrome-bg);border-bottom:1px solid var(--line);
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  }
+  .rchrome.bottom{top:auto;bottom:0;height:66px;border-bottom:0;border-top:1px solid var(--line)}
+  .rbtn{
+    width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
+    color:var(--muted);font-size:16px;flex:none;
+  }
+  .rbtn:hover{background:var(--surface2);color:var(--text)}
+  .rtitle{min-width:0}
+  .rtitle b{display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rtitle span{font-size:10.5px;color:var(--muted)}
+  .rright{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .rpagecount{
+    padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);
+    font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;
+  }
+  .rprogress{flex:1;min-width:80px;display:flex;align-items:center;gap:9px}
+  .rprogress .track{flex:1;height:3px;border-radius:99px;background:var(--track);overflow:hidden}
+  .rprogress .track i{display:block;height:100%;background:var(--accent)}
+  .rprogress span{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  /* ---------- 底部 Tab（手机） ---------- */
+  .tabbar{
+    display:none;height:58px;border-top:1px solid var(--line);background:var(--nav-bg);
+    align-items:center;justify-content:space-around;position:sticky;bottom:0;z-index:6;
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  }
+  .tabbar a{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:var(--muted);padding:6px 16px}
+  .tabbar a.on{color:var(--accent)}
+  .tabbar svg{width:18px;height:18px}
+
+  /* =========================================================
+     方案 A · 暗夜琥珀
+     ========================================================= */
+  .v-a{
+    --bg:#0b0d12;--surface:#12161e;--surface2:#181d27;--line:rgba(255,255,255,.08);
+    --text:#eef1f6;--muted:#98a2b3;--accent:#f0955a;--accent-ink:#241505;
+    --accent-weak:rgba(240,149,90,.13);--new:#ff5c52;--new-weak:rgba(255,92,82,.16);
+    --ok:#4fc08d;--track:rgba(255,255,255,.12);
+    --nav-bg:rgba(11,13,18,.72);--nav-blur:blur(14px);
+    --mark-bg:linear-gradient(145deg,#f7b27f,#e07f3f);--mark-ink:#2a1706;--mark-shadow:0 4px 14px rgba(240,149,90,.28);
+    --tab-on:rgba(240,149,90,.13);
+    --avatar:linear-gradient(140deg,#f0955a,#7a4fd6);
+    --hero-r:18px;
+    --hero-bg:linear-gradient(120deg,rgba(240,149,90,.13),rgba(18,22,30,.2) 55%),#12161e;
+    --hero-glow:radial-gradient(closest-side,rgba(240,149,90,.22),transparent);
+    --cover-r:12px;--badge-r:999px;--ch-r:8px;
+    --cover-line:rgba(255,255,255,.07);
+    --cover-shadow:0 10px 26px rgba(0,0,0,.35);
+    --cover-shadow-hover:0 18px 40px rgba(0,0,0,.5);
+    --badge-bg:rgba(240,149,90,.94);--badge-ink:#241505;--badge-shadow:0 2px 10px rgba(240,149,90,.22);
+    --chip-on-bg:#eef1f6;--chip-on-ink:#0b0d12;
+    --reader-bg:#080a0f;--page-shadow:0 22px 60px rgba(0,0,0,.6);
+    --chrome-bg:rgba(9,11,16,.8);
+    --font-head:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
+    --font-body:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  .v-a .hero h1{font-weight:700}
+  .v-a .kebab{opacity:0}
+  .v-a .book:hover .kebab{opacity:1}
+
+  /* =========================================================
+     方案 B · 墨白纸感
+     ========================================================= */
+  .v-b{
+    --bg:#f3eee4;--surface:#fbf7ee;--surface2:#efe7d8;--line:#d9cfbd;
+    --text:#211d18;--muted:#7a7062;--accent:#b23a2f;--accent-ink:#fff8ee;
+    --accent-weak:rgba(178,58,47,.1);--new:#b23a2f;--new-weak:rgba(178,58,47,.16);
+    --ok:#3f7a4f;--track:rgba(33,29,24,.14);
+    --nav-bg:rgba(243,238,228,.9);--nav-blur:blur(10px);
+    --mark-bg:#b23a2f;--mark-ink:#fff8ee;--mark-shadow:none;
+    --tab-on:rgba(178,58,47,.08);
+    --avatar:linear-gradient(140deg,#b23a2f,#6d4b3a);
+    --hero-r:6px;
+    --hero-bg:linear-gradient(100deg,rgba(178,58,47,.05),transparent 55%),#fbf7ee;
+    --hero-glow:radial-gradient(closest-side,rgba(178,58,47,.08),transparent);
+    --cover-r:3px;--badge-r:3px;--ch-r:4px;
+    --cover-line:rgba(33,29,24,.2);
+    --cover-shadow:0 7px 0 rgba(33,29,24,.06),0 12px 24px rgba(33,29,24,.08);
+    --cover-shadow-hover:0 10px 0 rgba(33,29,24,.07),0 20px 34px rgba(33,29,24,.12);
+    --badge-bg:#b23a2f;--badge-ink:#fff8ee;--badge-shadow:none;
+    --chip-on-bg:#211d18;--chip-on-ink:#f3eee4;
+    --reader-bg:#e7dfd0;--page-shadow:0 16px 40px rgba(33,29,24,.25);
+    --chrome-bg:rgba(247,242,232,.9);
+    --font-head:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
+    --font-body:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  .v-b .nav{border-bottom:1px solid #211d18}
+  .v-b .brand .mark{border-radius:3px;font-family:var(--font-head);transform:rotate(-3deg)}
+  .v-b .tabs a{border-radius:0;border-bottom:2px solid transparent;padding:6px 10px}
+  .v-b .tabs a.on{background:none;border-bottom-color:var(--accent);color:var(--accent)}
+  .v-b .search{border-radius:2px;background:transparent;border-color:#c9bfae}
+  .v-b .hero{border:1px solid #211d18;border-left:5px solid var(--accent);box-shadow:4px 4px 0 rgba(33,29,24,.08)}
+  .v-b .eyebrow{letter-spacing:.28em;color:var(--accent)}
+  .v-b .hero h1{font-weight:700}
+  .v-b .btn{border-radius:3px;background:transparent;border-color:#211d18;color:#211d18}
+  .v-b .btn.primary{background:#211d18;border-color:#211d18;color:#fbf7ee;font-weight:600}
+  .v-b .btn.ghost{border-color:#c9bfae;color:#7a7062}
+  .v-b .badge{transform:rotate(-3deg);font-family:var(--font-head);font-weight:700;font-size:11px}
+  .v-b .src{background:rgba(251,247,238,.9);color:#211d18;border:1px solid rgba(33,29,24,.25);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .v-b .kebab{background:rgba(251,247,238,.9);color:#211d18;border:1px solid rgba(33,29,24,.2)}
+  .v-b .bcover::after{background:linear-gradient(180deg,transparent,rgba(33,29,24,.3))}
+  .v-b .book h3{font-family:var(--font-head);font-size:13.5px}
+  .v-b .chapter{border-color:#cec4b2;background:#faf5ea}
+  .v-b .chapter.cur{background:rgba(178,58,47,.07);border-color:var(--accent)}
+  .v-b .view-reader{border-top:1px solid #d9cfbd}
+  .v-b .rchrome{color:#211d18}
+  .v-b .rbtn:hover{background:#e6ddcc}
+
+  /* =========================================================
+     方案 C · 霓虹玻璃
+     ========================================================= */
+  .v-c{
+    --bg:#070a14;--surface:rgba(255,255,255,.055);--surface2:rgba(255,255,255,.095);--line:rgba(255,255,255,.12);
+    --text:#f2f6ff;--muted:#93a0b8;--accent:#5eead4;--accent-ink:#04131a;
+    --accent-weak:rgba(94,234,212,.1);--new:#ff5cad;--new-weak:rgba(255,92,173,.18);
+    --ok:#5eead4;--track:rgba(255,255,255,.13);
+    --nav-bg:rgba(8,11,22,.55);--nav-blur:blur(18px);
+    --mark-bg:linear-gradient(140deg,#5eead4,#a78bfa);--mark-ink:#06121a;--mark-shadow:0 0 22px rgba(94,234,212,.4);
+    --tab-on:rgba(94,234,212,.12);
+    --avatar:linear-gradient(140deg,#5eead4,#a78bfa);
+    --hero-r:20px;
+    --hero-bg:linear-gradient(135deg,rgba(94,234,212,.12),rgba(167,139,250,.1) 60%,rgba(255,92,173,.07)),rgba(255,255,255,.03);
+    --hero-glow:radial-gradient(closest-side,rgba(167,139,250,.24),transparent);
+    --cover-r:16px;--badge-r:999px;--ch-r:12px;
+    --cover-line:rgba(255,255,255,.14);
+    --cover-shadow:0 16px 40px rgba(0,0,0,.5);
+    --cover-shadow-hover:0 24px 56px rgba(94,234,212,.16);
+    --badge-bg:linear-gradient(135deg,#5eead4,#a78bfa);--badge-ink:#06121a;--badge-shadow:0 0 18px rgba(94,234,212,.35);
+    --chip-on-bg:linear-gradient(135deg,#5eead4,#a78bfa);--chip-on-ink:#06121a;
+    --reader-bg:#05070e;--page-shadow:0 26px 70px rgba(0,0,0,.7);
+    --chrome-bg:rgba(8,11,22,.62);
+    --font-head:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --font-body:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  .v-c .app{background:
+    radial-gradient(700px 420px at 12% -8%,rgba(94,234,212,.12),transparent 60%),
+    radial-gradient(760px 480px at 90% 8%,rgba(167,139,250,.14),transparent 62%),
+    radial-gradient(680px 420px at 55% 110%,rgba(255,92,173,.08),transparent 60%),
+    #070a14;
+  }
+  .v-c .nav{border-bottom-color:rgba(255,255,255,.08)}
+  .v-c .brand b{font-weight:700;letter-spacing:.01em}
+  .v-c .tabs a.on{box-shadow:inset 0 0 0 1px rgba(94,234,212,.28)}
+  .v-c .hero{background:var(--hero-bg);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),0 20px 60px rgba(0,0,0,.35)}
+  .v-c .hero h1{font-weight:800;letter-spacing:-.01em}
+  .v-c .btn{border-radius:12px;background:rgba(255,255,255,.06);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  .v-c .btn.primary{background:linear-gradient(135deg,#5eead4,#a78bfa);border:0;color:#06121a;box-shadow:0 8px 26px rgba(94,234,212,.25)}
+  .v-c .badge{box-shadow:0 0 16px rgba(94,234,212,.35)}
+  .v-c .bcover{border-color:rgba(255,255,255,.16)}
+  .v-c .book:hover .bcover{transform:translateY(-4px)}
+  .v-c .chapter{background:rgba(255,255,255,.04);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+  .v-c .chapter.cur{background:rgba(94,234,212,.1);border-color:rgba(94,234,212,.55)}
+  .v-c .rpagecount{border-color:rgba(94,234,212,.3);color:#5eead4}
+  .v-c .view-reader::before{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(600px 300px at 50% 0,rgba(94,234,212,.08),transparent 70%);
+  }
+
+  /* ---------- 手机预览 ---------- */
+  body.mobile-mode .frame{width:min(390px,100%)}
+  body.mobile-mode .app{min-height:820px}
+  body.mobile-mode .view{padding:18px 16px 30px}
+  body.mobile-mode .nav{padding:0 16px;height:54px}
+  body.mobile-mode .nav .tabs,
+  body.mobile-mode .nav .search,
+  body.mobile-mode .nav .search kbd{display:none}
+  body.mobile-mode .tabbar{display:flex}
+  body.mobile-mode .hero{grid-template-columns:62px 1fr;gap:14px;padding:14px;align-items:start}
+  body.mobile-mode .hero-cover{width:62px;height:83px}
+  body.mobile-mode .hero h1{font-size:20px}
+  body.mobile-mode .hero-actions{grid-column:1/-1;margin-top:2px}
+  body.mobile-mode .hero-actions .btn{flex:1}
+  body.mobile-mode .shelf-head{align-items:flex-start;margin-top:22px}
+  body.mobile-mode .shelf-head h1{font-size:23px}
+  body.mobile-mode .shelf-head p{display:none}
+  body.mobile-mode .tools .chip-toggle{display:none}
+  body.mobile-mode .books{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  body.mobile-mode .book h3{font-size:12.5px;min-height:35px}
+  body.mobile-mode .chead{grid-template-columns:96px 1fr;gap:16px}
+  body.mobile-mode .ccover{width:96px}
+  body.mobile-mode .cinfo h1{font-size:23px}
+  body.mobile-mode .chapters{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  body.mobile-mode .chsearch{display:none}
+  body.mobile-mode .view-reader{height:820px}
+  body.mobile-mode .page-sheet{width:100%}
+  body.mobile-mode .rchrome{padding:0 10px}
+  body.mobile-mode .rchrome.bottom .btn{padding:0 12px}
+  body.mobile-mode .rprogress span{display:none}
+
+  @media (max-width:900px){
+    .case-head{flex-direction:column;align-items:flex-start}
+    .case-head p{text-align:left}
+    .books{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .chapters{grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
+  @media (max-width:640px){
+    main{padding:20px 12px 60px;gap:34px}
+    .reviewbar{padding:10px 14px}
+    .rb-sub{display:none}
+    .books{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .chapters{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .hero{grid-template-columns:64px 1fr}
+    .hero-actions{grid-column:1/-1}
+    .chead{grid-template-columns:100px 1fr}
+    .ccover{width:100px}
+  }
+</style>
+</head>
+<body>
+
+<header class="reviewbar">
+  <div class="rb-left">
+    <span class="dot"></span>
+    <b>漫画网站 · UI 方向评审</b>
+    <span class="rb-sub">3 套成品稿，同一内容对比</span>
+  </div>
+  <div class="rb-mid">
+    <div class="switch" id="screens">
+      <button data-s="shelf" class="on">书架</button>
+      <button data-s="comic">目录</button>
+      <button data-s="reader">阅读器</button>
+    </div>
+    <button class="tool-btn" id="mobileBtn">手机预览</button>
+  </div>
+</header>
+
+<main>
+  <section class="case v-a">
+    <div class="case-head">
+      <div>
+        <div class="case-title">
+          <span class="tag">方案 A</span>
+          <h2>暗夜琥珀 · Editorial</h2>
+          <span class="swatches">
+            <i class="sw" style="background:#0b0d12"></i><i class="sw" style="background:#181d27"></i>
+            <i class="sw" style="background:#f0955a"></i><i class="sw" style="background:#ff5c52"></i>
+          </span>
+        </div>
+        <p>在现有暗色资产上做精修：琥珀强调、衬线标题、信息分层更清楚，保留追更工具的高密度。</p>
+      </div>
+      <p class="dim">适合：桌面为主、书多、追求效率的老用户</p>
+    </div>
+    <div class="frame"><div class="app" data-v="a"></div></div>
+    <ul class="notes">
+      <li>保留现有暗色记忆点</li>
+      <li>同屏信息量最大</li>
+      <li>角标改琥珀色，降低“警报感”</li>
+    </ul>
+  </section>
+
+  <section class="case v-b">
+    <div class="case-head">
+      <div>
+        <div class="case-title">
+          <span class="tag">方案 B</span>
+          <h2>墨白纸感 · Ink &amp; Paper</h2>
+          <span class="swatches">
+            <i class="sw" style="background:#f3eee4"></i><i class="sw" style="background:#fbf7ee"></i>
+            <i class="sw" style="background:#b23a2f"></i><i class="sw" style="background:#211d18"></i>
+          </span>
+        </div>
+        <p>暖白纸、朱红印章、书目录式排版。和黑白漫画内容最协调，白天阅读更舒服。</p>
+      </div>
+      <p class="dim">适合：阅读时长高、偏爱浅色与纸质感的用户</p>
+    </div>
+    <div class="frame"><div class="app" data-v="b"></div></div>
+    <ul class="notes">
+      <li>阅读页最接近纸质单行本</li>
+      <li>朱红只做印章与当前话</li>
+      <li>浅色下封面更突出</li>
+    </ul>
+  </section>
+
+  <section class="case v-c">
+    <div class="case-head">
+      <div>
+        <div class="case-title">
+          <span class="tag">方案 C</span>
+          <h2>霓虹玻璃 · Neon Glass</h2>
+          <span class="swatches">
+            <i class="sw" style="background:#070a14"></i><i class="sw" style="background:#111a2e"></i>
+            <i class="sw" style="background:#5eead4"></i><i class="sw" style="background:#a78bfa"></i>
+          </span>
+        </div>
+        <p>深空底 + 玻璃卡片 + 青紫渐变。视觉冲击最强，移动端更像一个现代内容 App。</p>
+      </div>
+      <p class="dim">适合：希望品牌更年轻、移动端优先的方向</p>
+    </div>
+    <div class="frame"><div class="app" data-v="c"></div></div>
+    <ul class="notes">
+      <li>最年轻、最有产品感</li>
+      <li>玻璃层需要控制对比度</li>
+      <li>渐变只用在关键动作与角标</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+(() => {
+  const BOOKS = [
+    { t: '反转练习生', src: '漫画1234', total: 73, read: '第71话', left: 2, pct: 47, art: 'a1', glyph: '反', tag: 'EXORCIST', hot: true },
+    { t: '三流反派的学院生存记', src: '漫士多', total: 118, read: '第9话', left: 109, pct: 8, art: 'a2', glyph: '院', tag: 'ACADEMY', hot: true },
+    { t: '诡浊仙道', src: '漫画1234', total: 118, read: '第114话', left: 0, pct: 96, art: 'a3', glyph: '道', tag: 'XIANXIA' },
+    { t: '星剑大师', src: '漫士多', total: 146, read: '第145话', left: 0, pct: 99, art: 'a4', glyph: '剑', tag: 'STARBLADE', hot: true },
+    { t: '霓虹夜行', src: '漫士多', total: 86, read: '第80话', left: 6, pct: 93, art: 'a5', glyph: '夜', tag: 'NEON' }
+  ];
+
+  const CHAPTERS = [
+    [107, '阴兵过境', 'done'], [108, '古棺', 'done'], [109, '鬼市', 'done'], [110, '血契', 'done'],
+    [111, '蛏国危难', 'done'], [112, '夜袭', 'done'], [113, '真假张源（上）', 'done'], [114, '真假张源（下）', 'cur'],
+    [115, '破阵', 'new'], [116, '反噬', 'new'], [117, '残局', 'new'], [118, '归途', 'new']
+  ];
+
+  const bookCard = (b) => `
+    <article class="book">
+      <div class="bcover">
+        <div class="art ${b.art}"><b>${b.glyph}</b><i>${b.tag}</i></div>
+        ${b.left > 0 ? `<span class="badge">${b.left > 99 ? '99+' : b.left}</span>` : ''}
+        ${b.hot ? '<span class="newdot"></span>' : ''}
+        <span class="src">${b.src}</span>
+        <button class="kebab" aria-label="更多">⋯</button>
+        <span class="pbar"><i style="width:${b.pct}%"></i></span>
+      </div>
+      <h3>${b.t}</h3>
+      <div class="bmeta">共 ${b.total} 话 · 读到 ${b.read}</div>
+      <div class="bleft${b.left ? '' : ' zero'}">${b.left ? '剩 ' + b.left + ' 话' : '已追平'}</div>
+    </article>`;
+
+  const chapterRow = ([n, name, st]) => `
+    <a class="chapter ${st}" href="javascript:void(0)">
+      <span class="n">${n}</span>
+      <span>第${n}话 ${name}</span>
+      ${st === 'new' ? '<span class="fresh">NEW</span>' : ''}
+    </a>`;
+
+  const app = (v) => `
+    <nav class="nav">
+      <div class="brand"><span class="mark">漫</span><b>漫画书架</b></div>
+      <div class="tabs">
+        <a class="on">书架</a><a>最近更新</a><a>搜索</a>
+      </div>
+      <div class="nav-right">
+        <span class="search">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          搜漫画名，或粘地址
+          <kbd>⌘K</kbd>
+        </span>
+        <span class="avatar"></span>
+      </div>
+    </nav>
+
+    <div class="view view-shelf" data-view="shelf">
+      <section class="hero">
+        <div class="hero-cover"><div class="art a1"><b>反</b><i>REVERSAL</i></div></div>
+        <div class="hero-body">
+          <div class="eyebrow">继续阅读</div>
+          <h1>反转练习生</h1>
+          <p>第71话 将会遇见的人们（第一季完结）</p>
+          <div class="bar"><i style="width:47%"></i></div>
+          <div class="hero-meta"><span>共 73 话</span><span>已读 47%</span><span>剩 2 话</span></div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary">继续阅读</button>
+          <button class="btn ghost">目录</button>
+        </div>
+      </section>
+
+      <div class="shelf-head">
+        <div>
+          <h1>书架 <span class="count">5</span></h1>
+          <p>追更中的作品</p>
+        </div>
+        <div class="tools">
+          <button class="chip-toggle on">只看有更新</button>
+          <span class="select">最近更新 ▾</span>
+          <button class="iconbtn" aria-label="更多操作">⋯</button>
+        </div>
+      </div>
+
+      <div class="chips">
+        <button class="chip on">全部</button>
+        <button class="chip">漫士多</button>
+        <button class="chip">漫画1234</button>
+      </div>
+
+      <div class="books">${BOOKS.map(bookCard).join('')}</div>
+    </div>
+
+    <div class="view view-comic" data-view="comic" hidden>
+      <div class="crumb"><a>← 书架</a><span>/</span><b>诡浊仙道</b></div>
+      <section class="chead">
+        <div class="ccover"><div class="art a3"><b>道</b><i>XIANXIA</i></div></div>
+        <div class="cinfo">
+          <h1>诡浊仙道</h1>
+          <p class="by">作者：青灯 · 漫画1234</p>
+          <div class="pills"><span class="pill">共 118 话</span><span class="pill">连载中</span><span class="pill hot">剩 4 话未读</span><span class="pill">已收藏</span></div>
+          <div class="cbtns">
+            <button class="btn primary">继续阅读 · 第114话</button>
+            <button class="btn">最新一话</button>
+            <button class="btn ghost">已收藏 ✓</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="chtools">
+        <div class="seg"><button class="on">正序</button><button>倒序</button></div>
+        <div class="seg"><button class="on">全部</button><button>未读</button></div>
+        <input class="chsearch" placeholder="搜索章节 / 跳到第 N 话" />
+      </div>
+
+      <div class="chapters">${CHAPTERS.map(chapterRow).join('')}</div>
+      <div class="cnote">只展示最近 12 话 · 全部 118 话 · 已读 114 话</div>
+    </div>
+
+    <div class="view view-reader" data-view="reader" hidden>
+      <div class="rchrome">
+        <button class="rbtn" aria-label="返回目录">←</button>
+        <div class="rtitle">
+          <b>第一百一十四章 真假张源（下）</b>
+          <span>诡浊仙道 · 114 / 118</span>
+        </div>
+        <div class="rright">
+          <span class="rpagecount">第 9 / 18 页</span>
+          <button class="rbtn" aria-label="全屏">⛶</button>
+        </div>
+      </div>
+      <div class="rpages">
+        <div class="page-sheet">
+          <div class="panel wide ink"><span class="cap">01</span></div>
+          <div class="panel"><span class="cap">02</span></div>
+          <div class="panel ink"><span class="bubble">……</span><span class="cap">03</span></div>
+          <div class="panel wide"><span class="cap">04</span></div>
+        </div>
+        <div class="page-sheet">
+          <div class="panel tall ink"><span class="cap">05</span></div>
+          <div class="panel"><span class="bubble">！</span><span class="cap">06</span></div>
+          <div class="panel ink"><span class="cap">07</span></div>
+          <div class="panel wide"><span class="cap">08</span></div>
+        </div>
+      </div>
+      <div class="rchrome bottom">
+        <button class="btn ghost">← 上一章</button>
+        <div class="rprogress">
+          <div class="track"><i style="width:52%"></i></div>
+          <span>52%</span>
+        </div>
+        <button class="btn primary">下一章 →</button>
+      </div>
+    </div>
+
+    <nav class="tabbar">
+      <a class="on">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+        <span>书架</span>
+      </a>
+      <a>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
+        <span>更新</span>
+      </a>
+      <a>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <span>搜索</span>
+      </a>
+      <a>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.4-4 4-6 7.5-6s6.1 2 7.5 6"/></svg>
+        <span>我的</span>
+      </a>
+    </nav>`;
+
+  document.querySelectorAll('.app[data-v]').forEach((el) => { el.innerHTML = app(el.dataset.v); });
+
+  const screenBtns = [...document.querySelectorAll('#screens button')];
+  screenBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = btn.dataset.s;
+      document.querySelectorAll('.view[data-view]').forEach((v) => { v.hidden = v.dataset.view !== s; });
+      screenBtns.forEach((b) => b.classList.toggle('on', b === btn));
+    });
+  });
+
+  const mBtn = document.getElementById('mobileBtn');
+  mBtn.addEventListener('click', () => {
+    const on = !document.body.classList.contains('mobile-mode');
+    document.body.classList.toggle('mobile-mode', on);
+    document.querySelectorAll('.frame').forEach((f) => f.classList.toggle('mobile', on));
+    mBtn.classList.toggle('on', on);
+    mBtn.textContent = on ? '桌面预览' : '手机预览';
+  });
+})();
+</script>
+</body>
+</html>

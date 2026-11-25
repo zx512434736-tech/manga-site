@@ -1,0 +1,10 @@
+{
+  "name": "manga-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node tools/check.mjs",
+    "rules": "node tools/check-rules.mjs",
+    "deploy": "node tools/check.mjs && wrangler deploy"
+  }
+}

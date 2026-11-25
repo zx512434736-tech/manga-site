@@ -1,0 +1,27 @@
+# ---- 依赖 ----
+node_modules/
+
+# ---- 本地运行状态 / 构建产物（wrangler 会往这里写几十 MB 缓存）----
+.wrangler/
+**/.wrangler/
+
+# ---- 密钥：绝不上库 ----
+.dev.vars
+**/.dev.vars
+.env
+.env.*
+
+# ---- 可再生的大体积产物 ----
+# 设计方向截图（源文件是 design/ui-directions.html，截图随时可重生成）
+design/preview/
+# 分享打包产物
+.trae-html-share-packages/
+.screenshots/
+
+# ---- 系统 / 编辑器杂项 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/

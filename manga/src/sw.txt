@@ -1,0 +1,106 @@
+/* manga 的 Service Worker：页面壳离线 + 目录/章节 JSON 的 stale-while-revalidate。
+ * 图片不在这里缓存：/img 在 Worker 的 Cache API 和浏览器里已经是 immutable 长缓存。
+ */
+const SHELL = 'mk-shell-v2';
+const API = 'mk-api-v1';
+const API_PATHS = ['/api/comic', '/api/chapter'];
+const API_TTL = 3 * 60 * 1000;   // 3 分钟内直接用缓存，不打扰网络
+const API_MAX = 300;             // 最多留 300 份目录/章节 JSON，超出丢最旧的
+
+self.addEventListener('install', () => self.skipWaiting());
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => (k.indexOf('mk-shell-') === 0 || k.indexOf('mk-api-') === 0) && k !== SHELL && k !== API)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+async function prune(cache) {
+  const keys = await cache.keys();
+  if (keys.length <= API_MAX) return;
+  await Promise.all(keys.slice(0, keys.length - API_MAX).map((k) => cache.delete(k)));
+}
+
+function fetchAndCache(cache, req) {
+  return fetch(req).then(async (res) => {
+    if (res.ok) {
+      await cache.put(req, res.clone());
+      await prune(cache).catch(() => {});
+    }
+    return res;
+  });
+}
+
+/** 目录/章节：先给缓存（首屏不用等），过期后在后台刷新；没有缓存时才等网络 */
+async function apiResponse(event, req) {
+  const cache = await caches.open(API);
+  const hit = await cache.match(req);
+
+  if (hit) {
+    const date = Date.parse(hit.headers.get('date') || '');
+    const fresh = Number.isFinite(date) && Date.now() - date < API_TTL;
+    if (!fresh) event.waitUntil(fetchAndCache(cache, req).catch(() => {}));
+    const res = new Response(hit.body, hit);
+    res.headers.set('x-sw', fresh ? 'hit' : 'stale');
+    return res;
+  }
+
+  try {
+    return await fetchAndCache(cache, req);
+  } catch {
+    return new Response(JSON.stringify({ error: 'offline', hint: '当前离线，这一话还没缓存过。' }), {
+      status: 503,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+  }
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (API_PATHS.indexOf(url.pathname) >= 0) {
+    event.respondWith(apiResponse(event, req));
+    return;
+  }
+  // 其它接口和图片交给网络：缓存了反而会看到旧数据 / 旧图
+  if (url.pathname.indexOf('/api/') === 0 || url.pathname === '/img') return;
+
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          // 每次在线打开都顺手更新页面壳，离线时用的就是最新版本
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL).then((c) => c.put('/', copy));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match('/').then((hit) =>
+            hit ||
+            new Response(
+              '<!doctype html><meta charset="utf-8"><p style="font:15px system-ui;padding:24px">' +
+              '当前离线，而且本机还没缓存过页面。联网打开一次之后就能离线看书架了。</p>',
+              { headers: { 'content-type': 'text/html; charset=utf-8' } }
+            )
+          )
+        )
+    );
+    return;
+  }
+
+  // 图标、manifest 之类的小文件：网络优先，失败再用缓存
+  event.respondWith(fetch(req).catch(() => caches.match(req)));
+});

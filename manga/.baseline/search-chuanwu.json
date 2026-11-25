@@ -1,0 +1,95 @@
+{
+  "ok": true,
+  "q": "传武",
+  "count": 9,
+  "groups": [
+    {
+      "src": "msd",
+      "label": "漫士多",
+      "count": 9
+    }
+  ],
+  "items": [
+    {
+      "id": "5rJ0OOXEZA",
+      "title": "终末的女武神禁传 诸神的默示录",
+      "author": "成濑乙彦",
+      "latest": "第31话",
+      "cover": "https://img1.baipiaoguai.org/static/upload3/book/content/20251219/c_255261ea4482f928efe2442bc7b36f73f.jpg",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "8VdbGPr3Z6",
+      "title": "传武",
+      "author": "GK工坊 图：Bla",
+      "latest": "通知",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/7708/cover_1.jpg?v=1721655271",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "n4dLeMm6Z8",
+      "title": "武当废人传",
+      "author": "노백",
+      "latest": "第53话",
+      "cover": "https://img1.baipiaoguai.org/static/upload3/book/id/494607/cover_1.jpg?v=1780742421",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "52Jg9zgWdQ",
+      "title": "机动武斗传G钢弹",
+      "author": "富野由悠季",
+      "latest": "第03卷",
+      "cover": "https://img1.baipiaoguai.org/static/upload3/book/content/20250809/c_2ce765bc81b42f72edfbbbc40a1290efa.jpg",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "nAZ7z0vqdY",
+      "title": "武器种族传说",
+      "author": "东麻由美",
+      "latest": "终极导读手册",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/323921/cover_1.jpg?v=1727511707",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "aLdoXaKmZ5",
+      "title": "终末的女武神异闻 吕布奉先飞将传",
+      "author": "オノタケオ",
+      "latest": "吕布奉先飞将传 第12话",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/13048/cover_1.jpg?v=1724939859",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "qaZaB0RBJy",
+      "title": "传武番外 王与追随者",
+      "author": "GK工坊",
+      "latest": "30 失态",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/171025/cover_1.jpg",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "bEd3pNnzZ2",
+      "title": "传武之六合帮篇",
+      "author": "星星星云 x 猫要喝",
+      "latest": "08 胎动的恶意",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/24794/cover_1.jpg?v=1723606232",
+      "src": "msd",
+      "label": "漫士多"
+    },
+    {
+      "id": "8VdbaV01k6",
+      "title": "最强锻造师的传说武器（老婆）[神武ひろよし]生产职を极め过ぎたら伝说の武器が俺の嫁になりました",
+      "author": "神武ひろよし",
+      "latest": "第55话 55",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/36773/cover_1.jpg?v=1723606596",
+      "src": "msd",
+      "label": "漫士多"
+    }
+  ]
+}

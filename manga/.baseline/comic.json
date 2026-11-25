@@ -1,0 +1,646 @@
+{
+  "ok": true,
+  "comicId": "G7d1g8KQJa",
+  "src": "msd",
+  "label": "漫士多",
+  "readable": true,
+  "origin": "https://manshiduo.org",
+  "series": null,
+  "title": "诡浊仙道",
+  "author": "夙鸫动漫",
+  "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/340006/cover_1.jpg",
+  "latest": "",
+  "total": 105,
+  "chapters": [
+    {
+      "id": "AYmyNhb88z",
+      "name": "预告",
+      "alt": [],
+      "no": null
+    },
+    {
+      "id": "ljP3vSp11R",
+      "name": "正式预告",
+      "alt": [],
+      "no": null
+    },
+    {
+      "id": "1g8KQIw22m",
+      "name": "第二章/阵旗",
+      "alt": [],
+      "no": 2
+    },
+    {
+      "id": "oEg3ltK7qq",
+      "name": "第一章/异界(1/3)",
+      "alt": [],
+      "no": 1
+    },
+    {
+      "id": "wjx3lS2rrV",
+      "name": "第三章/天岚宗",
+      "alt": [],
+      "no": 3
+    },
+    {
+      "id": "mj6rES3AAA",
+      "name": "第四章/太清仙尊",
+      "alt": [],
+      "no": 4
+    },
+    {
+      "id": "qLp3lIYMMB",
+      "name": "第五章/逃离",
+      "alt": [],
+      "no": 5
+    },
+    {
+      "id": "Gy3n0SWeev",
+      "name": "第六章/杏花村",
+      "alt": [],
+      "no": 6
+    },
+    {
+      "id": "5VXKgIlooy",
+      "name": "第七章/离村",
+      "alt": [],
+      "no": 7
+    },
+    {
+      "id": "33yK6t1g5Y",
+      "name": "第八章/瞎眼老道",
+      "alt": [],
+      "no": 8
+    },
+    {
+      "id": "0RgKzcebao",
+      "name": "第九章 复仇",
+      "alt": [],
+      "no": 9
+    },
+    {
+      "id": "wjx3lS2rwP",
+      "name": "第十章 寻药",
+      "alt": [],
+      "no": 10
+    },
+    {
+      "id": "P138qsaB8j",
+      "name": "出面澄清",
+      "alt": [],
+      "no": null
+    },
+    {
+      "id": "Gy3n0SWeP7",
+      "name": "第十一章 丹成",
+      "alt": [],
+      "no": 11
+    },
+    {
+      "id": "6vDn8F5Yn7",
+      "name": "第十二章 白先生",
+      "alt": [],
+      "no": 12
+    },
+    {
+      "id": "jxzLACr7V0",
+      "name": "第十三章 戒严",
+      "alt": [],
+      "no": 13
+    },
+    {
+      "id": "rYyGlhVeLw",
+      "name": "第十四章 出关",
+      "alt": [],
+      "no": 14
+    },
+    {
+      "id": "B439oS0roq",
+      "name": "第十五章 玉清",
+      "alt": [],
+      "no": 15
+    },
+    {
+      "id": "P138qsaLA5",
+      "name": "第十六章 炼器",
+      "alt": [],
+      "no": 16
+    },
+    {
+      "id": "Eya7vSNg1l",
+      "name": "第十七章 城隍修士",
+      "alt": [],
+      "no": 17
+    },
+    {
+      "id": "vx7WAC18Aq",
+      "name": "第十八章 异变",
+      "alt": [],
+      "no": 18
+    },
+    {
+      "id": "gDn7ASlMO9",
+      "name": "第十九章 商议",
+      "alt": [],
+      "no": 19
+    },
+    {
+      "id": "0RgKzceK90",
+      "name": "第二十章 地仙",
+      "alt": [],
+      "no": 20
+    },
+    {
+      "id": "Eya7vSNg9L",
+      "name": "第二十一章 拖油瓶",
+      "alt": [],
+      "no": 21
+    },
+    {
+      "id": "Kw0QoHwbKy",
+      "name": "第二十二章 诡刀",
+      "alt": [],
+      "no": 22
+    },
+    {
+      "id": "0RgKzceKyj",
+      "name": "第二十三章 王宇",
+      "alt": [],
+      "no": 23
+    },
+    {
+      "id": "M856wsKlaa",
+      "name": "第二十四章 对视",
+      "alt": [],
+      "no": 24
+    },
+    {
+      "id": "eEOXAtgLDM",
+      "name": "第二十五章 师傅",
+      "alt": [],
+      "no": 25
+    },
+    {
+      "id": "zAO0lSMb1a",
+      "name": "第二十六章 一击",
+      "alt": [],
+      "no": 26
+    },
+    {
+      "id": "Q8lpwsKAew",
+      "name": "第二十七章 金绝",
+      "alt": [],
+      "no": 27
+    },
+    {
+      "id": "P138qsaLo3",
+      "name": "第二十八章 风暴",
+      "alt": [],
+      "no": 28
+    },
+    {
+      "id": "6vDn8F5A15",
+      "name": "第二十九章 偶遇太清",
+      "alt": [],
+      "no": 29
+    },
+    {
+      "id": "YjbeGSN1j1",
+      "name": "第三十话 活佛",
+      "alt": [],
+      "no": 30
+    },
+    {
+      "id": "Nm3brTL2vX",
+      "name": "第三十一章 极乐世界",
+      "alt": [],
+      "no": 31
+    },
+    {
+      "id": "Eya7vSNgB9",
+      "name": "第三十二章 啊哈",
+      "alt": [],
+      "no": 32
+    },
+    {
+      "id": "eEOXAtgygN",
+      "name": "第三十三话 混元伞",
+      "alt": [],
+      "no": 33
+    },
+    {
+      "id": "njb3ESxaxq",
+      "name": "第三十四章 青岩城主",
+      "alt": [],
+      "no": 34
+    },
+    {
+      "id": "1g8KQIw8wx",
+      "name": "第三十五章 突变",
+      "alt": [],
+      "no": 35
+    },
+    {
+      "id": "0RgKzceBMY",
+      "name": "第三十六章 相遇",
+      "alt": [],
+      "no": 36
+    },
+    {
+      "id": "M856wsKn0p",
+      "name": "第三十七章 城乱",
+      "alt": [],
+      "no": 37
+    },
+    {
+      "id": "Lg3PoImpb2",
+      "name": "第三十八章 联合",
+      "alt": [],
+      "no": 38
+    },
+    {
+      "id": "qLp3lIYBKg",
+      "name": "第三十九章 皇血真身",
+      "alt": [],
+      "no": 39
+    },
+    {
+      "id": "DyNDwSxpAL",
+      "name": "第四十章 五成【诡刀】",
+      "alt": [],
+      "no": 40
+    },
+    {
+      "id": "XL6nwIAz7b",
+      "name": "第四十一章 佛躯",
+      "alt": [],
+      "no": 41
+    },
+    {
+      "id": "Q8lpwsK2e8",
+      "name": "第四十二章 被困",
+      "alt": [],
+      "no": 42
+    },
+    {
+      "id": "9X4z9IypAR",
+      "name": "第四十三章 储元脊",
+      "alt": [],
+      "no": 43
+    },
+    {
+      "id": "33yK6t1NgE",
+      "name": "第四十四章 破邪法目",
+      "alt": [],
+      "no": 44
+    },
+    {
+      "id": "ljP3vSprr3",
+      "name": "第四十五章 又异化",
+      "alt": [],
+      "no": 45
+    },
+    {
+      "id": "1g8KQIwLLD",
+      "name": "第四十六章 战斗结束",
+      "alt": [],
+      "no": 46
+    },
+    {
+      "id": "mj6rES3ppv",
+      "name": "第四十七章 夺魂蜕",
+      "alt": [],
+      "no": 47
+    },
+    {
+      "id": "Kw0QoHwXBb",
+      "name": "第四十八章 救人",
+      "alt": [],
+      "no": 48
+    },
+    {
+      "id": "28pKPs4Lr2",
+      "name": "第四十九章 【诡铜镜】",
+      "alt": [],
+      "no": 49
+    },
+    {
+      "id": "gDn7ASlD9q",
+      "name": "第五十话 上清道",
+      "alt": [],
+      "no": 50
+    },
+    {
+      "id": "O83gwsNqr8",
+      "name": "第五十一章 【诡草人】",
+      "alt": [],
+      "no": 51
+    },
+    {
+      "id": "eEOXAtgQvw",
+      "name": "第五十二章 搜魂",
+      "alt": [],
+      "no": 52
+    },
+    {
+      "id": "O83gwsNEKR",
+      "name": "第五十三章 【爱劫】",
+      "alt": [],
+      "no": 53
+    },
+    {
+      "id": "0RgKzcem07",
+      "name": "第五十四章 结丹",
+      "alt": [],
+      "no": 54
+    },
+    {
+      "id": "WXPxwIKLoE",
+      "name": "第五十五章 灵魂寄生",
+      "alt": [],
+      "no": 55
+    },
+    {
+      "id": "AYmyNhb0Em",
+      "name": "第五十六章 药台村",
+      "alt": [],
+      "no": 56
+    },
+    {
+      "id": "DyNDwSxjXW",
+      "name": "第五十七章 抵达",
+      "alt": [],
+      "no": 57
+    },
+    {
+      "id": "jxzLACrBD0",
+      "name": "第五十八章 咿咿",
+      "alt": [],
+      "no": 58
+    },
+    {
+      "id": "5VXKgIlRGQ",
+      "name": "第五十九章 兑换【诡异】",
+      "alt": [],
+      "no": 59
+    },
+    {
+      "id": "YjbeGSNWlr",
+      "name": "第六十章 地牢",
+      "alt": [],
+      "no": 60
+    },
+    {
+      "id": "pvV3lFjnX5",
+      "name": "第六十一章 融合诡异",
+      "alt": [],
+      "no": 61
+    },
+    {
+      "id": "VjQ7wSzbV1",
+      "name": "第六十二章 聚魂散魄符",
+      "alt": [],
+      "no": 62
+    },
+    {
+      "id": "Gy3n0SWXbN",
+      "name": "第六十三章 御空符",
+      "alt": [],
+      "no": 63
+    },
+    {
+      "id": "M856wsKqAM",
+      "name": "第六十四章 天元剑阵",
+      "alt": [],
+      "no": 64
+    },
+    {
+      "id": "Eya7vSNEOK",
+      "name": "第六十五章 诡仙人",
+      "alt": [],
+      "no": 65
+    },
+    {
+      "id": "yGo0WCrXAL",
+      "name": "第六十六章 【诡鸦】",
+      "alt": [],
+      "no": 66
+    },
+    {
+      "id": "Gy3n0SWXpz",
+      "name": "第六十七话 诡力",
+      "alt": [],
+      "no": 67
+    },
+    {
+      "id": "4p92bsp3W7",
+      "name": "第六十八章 天罚",
+      "alt": [],
+      "no": 68
+    },
+    {
+      "id": "njb3ESxnl6",
+      "name": "第六十九章 张源现",
+      "alt": [],
+      "no": 69
+    },
+    {
+      "id": "b9xpAUDmax",
+      "name": "第七十章 惊变",
+      "alt": [],
+      "no": 70
+    },
+    {
+      "id": "5VXKgIl2gM",
+      "name": "第七十一章 天尊退",
+      "alt": [],
+      "no": 71
+    },
+    {
+      "id": "mj6rES30X0",
+      "name": "第七十二话 鬼脸虫",
+      "alt": [],
+      "no": 72
+    },
+    {
+      "id": "7v7epFWAPl",
+      "name": "第七十三话 清醒",
+      "alt": [],
+      "no": 73
+    },
+    {
+      "id": "B439oS0YDm",
+      "name": "第七十四章 往事",
+      "alt": [],
+      "no": 74
+    },
+    {
+      "id": "P138qsaG4W",
+      "name": "第七十五章 天元剑灵性",
+      "alt": [],
+      "no": 75
+    },
+    {
+      "id": "njb3ESx5wr",
+      "name": "第七十六章 神秘虚影",
+      "alt": [],
+      "no": 76
+    },
+    {
+      "id": "mj6rES3MRO",
+      "name": "第七十七章 宗门内讧",
+      "alt": [],
+      "no": 77
+    },
+    {
+      "id": "Lg3PoIm9MY",
+      "name": "第七十八章 分别",
+      "alt": [],
+      "no": 78
+    },
+    {
+      "id": "oEg3ltKvrj",
+      "name": "第七十九章 爱劫后果",
+      "alt": [],
+      "no": 79
+    },
+    {
+      "id": "wjx3lS2N7V",
+      "name": "第八十章 怪树",
+      "alt": [],
+      "no": 80
+    },
+    {
+      "id": "Q8lpwsKYBO",
+      "name": "第八十一章 天岚之乱",
+      "alt": [],
+      "no": 81
+    },
+    {
+      "id": "zAO0lSMAYA",
+      "name": "第八十二章 无量瞳弊端",
+      "alt": [],
+      "no": 82
+    },
+    {
+      "id": "pvV3lFjx5B",
+      "name": "第八十三章 【神性领域】",
+      "alt": [],
+      "no": 83
+    },
+    {
+      "id": "aV78AIDynM",
+      "name": "第八十四话 再入灵魂深处",
+      "alt": [],
+      "no": 84
+    },
+    {
+      "id": "oEg3ltKv78",
+      "name": "第八十五话 法术印记",
+      "alt": [],
+      "no": 85
+    },
+    {
+      "id": "WXPxwIKAQG",
+      "name": "第八十六章 进阶无肢境",
+      "alt": [],
+      "no": 86
+    },
+    {
+      "id": "rYyGlhV4YR",
+      "name": "第八十七章 替代本体",
+      "alt": [],
+      "no": 87
+    },
+    {
+      "id": "XL6nwIAyXm",
+      "name": "第八十八章 遇故人",
+      "alt": [],
+      "no": 88
+    },
+    {
+      "id": "5VXKgIljPp",
+      "name": "第八十九章 皇玉",
+      "alt": [],
+      "no": 89
+    },
+    {
+      "id": "Lg3PoIm9Lm",
+      "name": "第九十章 清净寺",
+      "alt": [],
+      "no": 90
+    },
+    {
+      "id": "ljP3vSpjWo",
+      "name": "第九十一章 六寺",
+      "alt": [],
+      "no": 91
+    },
+    {
+      "id": "Nm3brTLroG",
+      "name": "第九十二章 傩沈",
+      "alt": [],
+      "no": 92
+    },
+    {
+      "id": "8bxMysyNxv",
+      "name": "第九十三章 烟霞神游",
+      "alt": [],
+      "no": 93
+    },
+    {
+      "id": "M856wsK2KN",
+      "name": "第九十四章 万畜道",
+      "alt": [],
+      "no": 94
+    },
+    {
+      "id": "mj6rES3K35",
+      "name": "第九十五章 融元化烬肤",
+      "alt": [],
+      "no": 95
+    },
+    {
+      "id": "Q8lpwsKG62",
+      "name": "第九十六章 浮生一渡现",
+      "alt": [],
+      "no": 96
+    },
+    {
+      "id": "Lg3PoImwWP",
+      "name": "第九十七章 无垠幻瞳",
+      "alt": [],
+      "no": 97
+    },
+    {
+      "id": "VjQ7wSzOeD",
+      "name": "第九十八章 千万度",
+      "alt": [],
+      "no": 98
+    },
+    {
+      "id": "yGo0WCrewe",
+      "name": "第九十九章 江曦回忆",
+      "alt": [],
+      "no": 99
+    },
+    {
+      "id": "5VXKgIlbwq",
+      "name": "第一百章 破幻",
+      "alt": [],
+      "no": 100
+    },
+    {
+      "id": "O83gwsNexL",
+      "name": "第一百零一章 再见陈铁削",
+      "alt": [],
+      "no": 101
+    },
+    {
+      "id": "eEOXAtgKKb",
+      "name": "请假条",
+      "alt": [],
+      "no": null
+    }
+  ]
+}

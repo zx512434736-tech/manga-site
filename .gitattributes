@@ -1,0 +1,8 @@
+# 统一换行：仓库内一律 LF，检出时按平台；脚本文件强制 LF，避免在 Linux 上跑不起来
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf
+
+# 大块文本不做 diff 统计
+manga/tools/fixtures/* -diff

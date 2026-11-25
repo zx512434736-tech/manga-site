@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "q": "诡浊",
+  "count": 1,
+  "groups": [
+    {
+      "src": "msd",
+      "label": "漫士多",
+      "count": 1
+    }
+  ],
+  "items": [
+    {
+      "id": "G7d1g8KQJa",
+      "title": "诡浊仙道",
+      "author": "夙鸫动漫",
+      "latest": "请假条",
+      "cover": "https://img1.baipiaoguai.org/static/upload2/book/id/340006/cover_1.jpg?v=1732612292",
+      "src": "msd",
+      "label": "漫士多"
+    }
+  ]
+}
