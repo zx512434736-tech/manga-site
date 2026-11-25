@@ -117,56 +117,6 @@ export const RULES = {
     },
   },
 
-  /* ---------- 图库：章节页直接给图片直链（图床要 Referer） ---------- */
-  tuku: {
-    paths: {
-      comic: (id) => `/manga-${id}/`,
-      chapter: (id) => `/chapter${id}/`,
-      search: (q) => `/search?title=${encodeURIComponent(q)}&language=1&f=2`,
-      recent: '/update/',
-    },
-    comic: {
-      title: /<h1 class="text-30[^"]*">\s*([^<]+?)\s*<\/h1>/,
-      author: /作者：<\/span><a[^>]*>([^<]+)</,
-      cover: /https?:\/\/[^"'\s]*cover\d*\.tuku\.cc[^"'\s]*\.(?:jpg|jpeg|png|webp)/,
-      chapters:
-        /<a class="block manga-chapter-item[^"]*" href="\/chapter(\d+)\/"[^>]*>\s*<p[^>]*>\s*<span class="i-b">([^<]*)<\/span>/g,
-      // 目录是「第1卷…第12卷、第1话…第501话」旧→新，别再 reverse
-      pageOrder: 'asc',
-      merge: false,
-      numberer: 'chapNo',
-      latest: 'last-chapter',
-    },
-    chapter: {
-      // 侧栏「全部章节」列表里也有一堆 /chapterN/ 链接，别抓成第一话；
-      // 面包屑里带 title 的那条才是当前话
-      title: /<a class="ellipsis text-black"[^>]*title="([^"]+)"[^>]*href="\/chapter\d+\/"/,
-      images: ({ text }) =>
-        [...String(text).matchAll(/data-original="(https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp)[^"]*)"/g)].map(
-          (m) => unesc(m[1])
-        ),
-    },
-    search: {
-      item: /<div class="swiper-card-item/,
-      require: /href="\/manga-\d+\/"/,
-      id: /href="\/manga-(\d+)\/"/,
-      cover: /src="(https?:\/\/[^"]*cover\d*\.tuku\.cc[^"]*)"/,
-      coverMust: /\.(jpg|jpeg|png|webp)/i,
-      title: /title="([^"]+)"/,
-      latest: /<a class="text-markedness[^>]*>([^<]+)</,
-    },
-    // /update/ 是「今天 / 昨天 / 日期」分组的更新列表，卡片还带「X分钟前更新」
-    recent: {
-      item: /<div class="swiper-card-item/,
-      require: /card-item-title/,
-      id: /href="\/manga-(\d+)\/"/,
-      cover: /data-original="(https?:\/\/[^"]+)"/,
-      title: /class="card-item-title[^"]*"[^>]*title="([^"]+)"/,
-      latest: /class="text-markedness[^>]*>([^<]+)</,
-      time: /class="card-item-chapter[^>]*>([^<]+)</,
-    },
-  },
-
   /* ---------- 漫画1234：章节页是 JS 跳转壳，图片在 reader.hqread.cc 阅读页 ---------- */
   wmh1234: {
     paths: {
@@ -226,71 +176,6 @@ export const RULES = {
       cover: /data-src="(https?:\/\/[^"]+)"/,
       title: /<h3 class="comic-card__title">([^<]+)</,
       latest: /<span class="comic-card__chapter">([^<]+)</,
-    },
-  },
-
-  /* ---------- MangaBZ：图片清单在 chapterimage.ashx，逐页解 packer ---------- */
-  mangabz: {
-    paths: {
-      comic: (id) => `/${id}/`,
-      chapter: (id) => `/${id}/`,
-      search: (q) => `/search?title=${encodeURIComponent(q)}`,
-      // 漫画列表按「更新時間」排序（-0-0-2），第一页就是最近更新的 12 部
-      recent: '/manga-list-0-0-2/',
-    },
-    comic: {
-      title: /<p class="detail-info-title">\s*([^<]+?)\s*<\/p>/,
-      cover: /src="(https:\/\/cover\.mangabz\.com\/[^"]+)"/,
-      chapters: /href="\/(m\d+)\/"[^>]*class="detail-list-form-item[^"]*"[^>]*>\s*([^<]+?)\s*<span>/g,
-      // 这个站的目录很怪：开头 6 条是「最新/試看版」置顶，后面才是完整倒序列表，
-      // 而且两套编号并存（1151 和 1199）。按章号排序会把 1199 排到最后，反而不对，
-      // 所以不 merge、不重排，照页面顺序来；最后一话正好是置顶区的 1151。
-      pageOrder: 'desc',
-      merge: false,
-      latest: 'last-chapter',
-    },
-    chapter: {
-      images: async ({ text, get }) => {
-        const mid = pick(text, /MANGABZ_MID=(\d+)/);
-        const cid = pick(text, /MANGABZ_CID=(\d+)/);
-        const cnt = Number(pick(text, /MANGABZ_IMAGE_COUNT=(\d+)/)) || 0;
-        const sign = pick(text, /MANGABZ_VIEWSIGN="([^"]+)"/);
-        const dt = pick(text, /MANGABZ_VIEWSIGN_DT="([^"]+)"/);
-        if (!mid || !cid || !cnt || !sign || !dt) return [];
-        const page = `https://www.mangabz.com/m${cid}/`;
-        const apis = [];
-        for (let p = 1; p <= Math.min(cnt, 40); p++) {
-          apis.push(
-            `https://www.mangabz.com/chapterimage.ashx?cid=${cid}&page=${p}&key=` +
-              `&_cid=${cid}&_mid=${mid}&_dt=${encodeURIComponent(dt)}&_sign=${sign}`
-          );
-        }
-        // 一话十几页，分小批发，别一次性打过去触发源站限流
-        const bodies = [];
-        for (let i = 0; i < apis.length; i += 6) {
-          bodies.push(...(await Promise.all(apis.slice(i, i + 6).map((u) => get(u, page)))));
-        }
-        // 不返回 title：章节页 <title> 是「作品名_第N話_…」，前端回退到目录里的话名更准
-        return { images: bodies.map(mbzImageUrl).filter(Boolean) };
-      },
-    },
-    search: {
-      item: /<div class="mh-item">/,
-      require: /mh-cover/,
-      id: /href="\/(\d+bz)\/"/,
-      cover: /src="(https:\/\/cover\.mangabz\.com\/[^"]+)"/,
-      coverMust: /\.(jpg|jpeg|png|webp)/i,
-      title: /title="([^"]+)"/,
-      latest: /<p class="chapter">[\s\S]*?<a[^>]*>([^<]+)</,
-    },
-    // 按更新时间排序的列表页；这里的「最新话」文字会把作品名也拼进去，后面统一裁掉
-    recent: {
-      item: /<div class="mh-item">/,
-      require: /mh-cover/,
-      id: /href="\/(\d+bz)\/"/,
-      cover: /src="(https:\/\/cover\.mangabz\.com\/[^"]+)"/,
-      title: /<a href="[^"]+" title="([^"]+)"/,
-      latest: /<p class="chapter">[\s\S]*?<a[^>]*>([^<]+)</,
     },
   },
 };

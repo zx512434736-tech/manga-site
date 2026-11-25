@@ -102,8 +102,9 @@ const SOURCES = {
     relay: true,
   },
 
-  // 图库（tuku）、MangaBZ 已移除：前者图床限制多，后者从 Cloudflare 出口连不上，收益低于维护成本。
-  // 解析规则和 scraper 仍留在 rules.js / 本文件里，想恢复就在 SOURCES 补回条目即可。
+  // 图库（tuku）、MangaBZ、漫画狗（dgm）都已下线，解析规则也一并删掉了：
+  // 留着只会让 check 工具去验证已经不通的源，给人「一切正常」的错觉。
+  // 想恢复的话：在 SOURCES 补元数据、rules.js 补一份规则、page.html 的 SOURCES 镜像补一行。
   // 漫画1234：日更 150~350 部，章节页是 JS 跳转，要再取一次阅读页才有图片
   wmh1234: {
     key: 'wmh1234',
@@ -149,47 +150,6 @@ const DEFAULT_SRC = 'msd';
  *   paths.recent               该源的「最近更新」列表页地址
  *   recent.*                   同 search.* 的卡片解析规则；另可写 time 取「X分钟前更新」
  */
-
-/* ---------- 特殊取图辅助（规则表 chapter.images 钩子用） ---------- */
-
-/** MangaBZ 的 chapterimage.ashx 返回 Dean Edwards packer 包过的 JS，里面是
- *  dm5imagefun() 生成的图片地址。Worker 里不能 eval，只能按 packer 算法做字符串还原。 */
-function unpackPacker(body) {
-  const m = String(body).match(
-    /\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/
-  );
-  if (!m) return '';
-  const p = m[1];
-  const a = Number(m[2]);
-  const c = Number(m[3]);
-  const k = m[4].split('|');
-  const e = (n) => {
-    let s = '';
-    let x = n;
-    do {
-      const r = x % a;
-      s = (r > 35 ? String.fromCharCode(r + 29) : r.toString(36)) + s;
-      x = Math.floor(x / a);
-    } while (x > 0);
-    return s;
-  };
-  let out = p;
-  for (let i = c - 1; i >= 0; i--) {
-    if (k[i]) out = out.replace(new RegExp('\\b' + e(i) + '\\b', 'g'), k[i]);
-  }
-  return out.replace(/\\'/g, "'");
-}
-
-/** page=N 的接口回第 N、N+1 页（最后一页只剩 1 张），这里只取第 N 张拼成完整 URL */
-function mbzImageUrl(body) {
-  const src = unpackPacker(body);
-  const pix = pick(src, /var pix="([^"]+)"/);
-  const first = pick(src, /var pvalue=\["([^"]+)"/);
-  if (!pix || !first) return '';
-  const q = pick(src, /(\?cid=\d+&key=[^'"\s]+&uk=)/);
-  return pix + first + q;
-}
-
 
 /* ---------- 缓存版本 ----------
  * 解析规则一改，缓存里的旧结果可能就解析不出来了。以前靠手改 v1/v2/v3，容易漏；

@@ -1,0 +1,12 @@
+# 本地开发用（复制成 .dev.vars 再填真值；.dev.vars 已被 gitignore，不会入库）
+#
+# 站点访问令牌：浏览器打开 /?t=<这个值> 会写一个一年期的 cookie
+SITE_TOKEN=devtoken
+
+# 源站图片清单的解密密钥（来自源站前端 JS，属于源站自己的静态常量，不是你的密钥）
+AES_KEY_HEX=请填入源站的十六进制密钥
+
+# 可选：自建搜索中转（relay/relay.py）。
+# Worker 不能 fetch IP 字面量，这里必须是主机名。
+# RELAY_URL=https://your-relay.example.com
+# RELAY_TOKEN=与 relay.py 的 RELAY_TOKEN 一致

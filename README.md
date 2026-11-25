@@ -1,0 +1,94 @@
+# 漫栈 · 自用漫画阅读站
+
+一个只给自己用的漫画追更站：**不存图片、不存漫画**，只做「前端 + 源解析 + 图片转发」。
+浏览器打开就是书架，追更、阅读进度全在本地 localStorage。
+
+- 线上：Cloudflare Worker（单文件 Worker + 单页 PWA）
+- 源：漫士多 / 异次元 / 漫画1234（解析规则驱动，加源只写正则）
+- 成本：Workers 免费额度内，无 R2 / 无 D1 / 无数据库
+
+---
+
+## 目录结构
+
+```
+manga/                     ← 实际部署的 Worker 项目
+  src/index.js             Worker 后端：鉴权、源请求、解析、图片代理、Cron
+  src/rules.js             解析规则表（源站改版只改这里）
+  src/ua.js                请求源站用的 UA（index / rules 共用）
+  src/page.html            单文件前端（内联 CSS/JS，hash 路由，PWA）
+  src/sw.txt               Service Worker（壳缓存 + 接口 SWR）
+  tools/check.mjs          语法 + 规则自检（npm run check）
+  tools/check-rules.mjs    用真实页面快照跑解析规则
+  tools/fixtures/          源站页面快照 + 更新方法（见该目录 README）
+  relay/relay.py           自建搜索中转（绕开 CF 出口被源站封禁，可选）
+  wrangler.toml            Worker 配置（KV、Cron、白名单）
+  .dev.vars.example        本地开发的环境变量样例（真实 .dev.vars 不入库）
+
+design/                    早期 UI 方向稿（ui-directions.html 是源文件）
+scripts/probe-2026-11-25/  一次性的源站体检脚本与产物，仅作历史记录
+docs/NOTES.md              架构决策与踩坑清单（脱敏）
+```
+
+## 本地开发
+
+```bash
+cd manga
+cp .dev.vars.example .dev.vars     # 填 SITE_TOKEN / AES_KEY_HEX
+npx wrangler dev --port 8799
+# 打开 http://127.0.0.1:8799/?t=你的SITE_TOKEN
+```
+
+自检（改完代码先跑这个，`deploy` 也会自动跑）：
+
+```bash
+cd manga
+npm run check     # 语法 + 规则冒烟
+npm run rules     # 用 fixtures 跑真实解析
+```
+
+## 部署
+
+```bash
+cd manga
+npm run deploy
+```
+
+**注意本机的一个坑**：wrangler 的授权凭证写在真实用户目录
+（`C:\Users\<你>\AppData\Roaming\xdg.config\.wrangler\`），而 CLI 会话有时用的是另一个
+`USERPROFILE`。如果 `wrangler whoami` 说没登录、但浏览器里明明授权过，就显式指定配置目录：
+
+```powershell
+$env:XDG_CONFIG_HOME="C:\Users\<你>\AppData\Roaming\xdg.config"
+npm run deploy
+```
+
+首次登录如果卡在 `localhost:8976` 回调（本机开着代理常见），改用设备码登录：
+
+```bash
+npx wrangler login --device
+```
+
+## 加一个新源
+
+1. `src/index.js` 的 `SOURCES` 加一条元数据（origin / referer / 图床白名单 / 是否可读可搜）
+2. `src/rules.js` 加一份规则（`paths` / `comic` / `chapter` / `search` / `recent`）
+3. `src/page.html` 顶部的 `SOURCES` 镜像加一行（纯前端用的标签、搜索开关）
+4. 抓两份页面快照进 `tools/fixtures/`，在 `tools/check-rules.mjs` 里加断言
+5. `npm run check && npm run deploy`
+
+规则字段的完整说明写在 `src/rules.js` 顶部注释里。
+
+## 设计约束（别轻易推翻）
+
+- **图片绝不落地**：任何「抓下来存 R2/D1/服务器」的方案都被否定过——自用站不需要留档，
+  而图片走自有服务器出口会被上行带宽卡死。
+- **图片走 Worker 转发 + Cache API（immutable 一年）**：不是存储，是减少重复请求。
+- **不引入构建链**：前端是单文件内联，Worker 由 wrangler 直出。
+- **解析失败要能自解释**：错误分 `source_blocked / throttled / timeout / down / unreachable / changed`，
+  前端翻译成人话，而不是干巴巴一个 502。
+
+## 状态
+
+- 已验证：搜索（三源聚合）、目录、章节、图片代理、更新角标、换源、离线壳
+- 已知风险：源站改版 → 跑 `npm run rules` 会先报警；源站封 CF 出口 → 换源或走 relay
