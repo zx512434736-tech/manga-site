@@ -870,6 +870,7 @@
   const ERR_TIP = {
     source_blocked: '这个源对本站的出口做了限制，短期内只能换源或等它放松。',
     source_throttled: '纯限流，过几分钟刷新一下就好。',
+    source_timeout: '源站响应太慢（超过 12 秒没回话），过会儿再试或换个源。',
     source_down: '源站自己的问题，等它恢复。',
     source_unreachable: '连不上，可能是源站宕机了。',
     source_changed: '源站改版了，需要更新解析规则——跟我说一声，我去改。',
@@ -882,6 +883,7 @@
   const FAIL_CN = {
     source_blocked: '被源站拦了',
     source_throttled: '被限流',
+    source_timeout: '响应超时',
     source_down: '源站出故障',
     source_unreachable: '连不上',
     source_changed: '页面结构变了',

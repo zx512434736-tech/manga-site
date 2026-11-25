@@ -21,6 +21,31 @@ const CASES = [
 
 let failed = 0;
 
+// 冒烟：规则里的「动态部分」必须在纯 Node 环境能跑通。
+// 之前 rules.js 引用了 index.js 的局部常量 MOBILE_UA，只有真调用才报 ReferenceError，
+// 语法检查和 fixture 解析都发现不了，界面上表现为「这个源搜索永远失败」。
+const SMOKE = [
+  ['ycymh 搜索参数', () => {
+    const r = RULES.ycymh.paths.searchInit('测试');
+    if (!r || r.method !== 'POST') throw new Error('searchInit 没返回 POST 参数');
+    const ua = (r.headers || {})['user-agent'] || '';
+    if (!/Mobile/i.test(ua)) throw new Error('searchInit 的 UA 不是移动端');
+  }],
+  ['msd 搜索路径', () => {
+    if (!/^\/search\?key=/.test(RULES.msd.paths.search('海贼'))) throw new Error('search 路径异常');
+  }],
+];
+
+for (const [label, fn] of SMOKE) {
+  try {
+    fn();
+    console.log(`PASS ${label}`);
+  } catch (e) {
+    console.log(`FAIL ${label}：${e.message}`);
+    failed++;
+  }
+}
+
 for (const c of CASES) {
   const file = path.join(fixtureDir, c.file);
   if (!existsSync(file)) {

@@ -1,5 +1,10 @@
 // 源站解析规则：源站页面结构一变，基本只改这里。
 // 缓存版本号由本文件生成的哈希决定（index.js 的 cacheTag），改完规则不需要再手动升 v1/v2。
+//
+// 注意：本文件是独立模块，不要引用 index.js 里的局部常量（曾因此踩坑：MOBILE_UA 取不到）。
+// 需要共用常量请从 ua.js 之类的小模块 import。
+import { MOBILE_UA } from './ua.js';
+
 export const RULES = {
   msd: {
     paths: {

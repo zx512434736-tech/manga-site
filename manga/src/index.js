@@ -22,16 +22,8 @@
 import PAGE from './page.html';
 import SW from './sw.txt';
 import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
-
-const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
-// 异次元的站内搜索只认「移动端 UA + POST」：同样的 key 用 GET、或用桌面 UA POST，
-// 返回的都是空列表（站点 MIP 模板的 bug）。抓目录/章节仍然用上面的桌面 UA。
-const MOBILE_UA =
-  'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+// UA 放在共享模块里：rules.js 的 searchInit 也要用（详见 ua.js 顶部注释）
+import { UA } from './ua.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -248,6 +240,44 @@ const SEC_HEADERS = {
   'referrer-policy': 'no-referrer',
 };
 
+/** 页面专用 CSP：整站没有外链资源，全部收在本源内。
+ *  style/script 需要 unsafe-inline（页面是单文件内联写法，暂无构建步骤）；
+ *  frame-ancestors/base-uri/form-action 收紧，防止被别站嵌框或改 base。 */
+const PAGE_CSP =
+  "default-src 'self'; " +
+  "img-src 'self' data:; " +
+  "style-src 'self' 'unsafe-inline'; " +
+  "script-src 'self' 'unsafe-inline'; " +
+  "connect-src 'self'; " +
+  "manifest-src 'self'; " +
+  "frame-ancestors 'none'; " +
+  "base-uri 'none'; " +
+  "form-action 'self'";
+
+/* 上游请求超时：源站/图床卡住时，别把整个请求拖到 Workers 的 30 秒上限 */
+const SOURCE_TIMEOUT = 12000; // 目录 / 章节 / 更新榜
+const SEARCH_TIMEOUT = 8000; // 聚合搜索：慢源不能拖累其它源的结果
+const IMAGE_TIMEOUT = 15000; // 图片（图床偶尔很慢，给宽一点）
+
+/** 带超时的 fetch。超时会抛 err.timeout = true，上层据此区分「超时」和「连不上」 */
+async function fetchT(url, init = {}, ms = SOURCE_TIMEOUT) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    if (ctrl.signal.aborted) {
+      const err = new Error(`请求超时（${Math.round(ms / 1000)} 秒）`);
+      err.timeout = true;
+      err.detail = String((e && e.message) || e);
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -262,7 +292,12 @@ function json(data, status = 200) {
 function html(body, status = 200, extra = {}) {
   return new Response(body, {
     status,
-    headers: { 'content-type': 'text/html; charset=utf-8', ...SEC_HEADERS, ...extra },
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': PAGE_CSP,
+      ...SEC_HEADERS,
+      ...extra,
+    },
   });
 }
 
@@ -508,33 +543,42 @@ async function authThrottled(request) {
 /* ---------- 源站请求 ---------- */
 
 async function fetchSource(src, path, init) {
-  return fetch(src.origin + path, {
-    ...(init || {}),
-    headers: {
-      'user-agent': UA,
-      referer: src.referer,
-      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-      ...((init && init.headers) || {}),
+  // init 里可以带 timeout（毫秒）覆盖默认值，其余字段原样透传给 fetch
+  const { timeout, ...rest } = init || {};
+  return fetchT(
+    src.origin + path,
+    {
+      ...rest,
+      headers: {
+        'user-agent': UA,
+        referer: src.referer,
+        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        ...((init && init.headers) || {}),
+      },
+      redirect: 'follow',
     },
-    redirect: 'follow',
-  });
+    timeout || SOURCE_TIMEOUT
+  );
 }
 
 /** 同样的兼容处理：连接层失败（DNS/超时/被拒）也变成结构化错误，
- *  上层一看就知道「是源站连不上」，而不是笼统的 internal 500 */
+ *  上层一看就知道「是源站连不上 / 太久没响应」，而不是笼统的 internal 500 */
 async function fetchSourceSafe(src, path, init) {
   try {
     return await fetchSource(src, path, init);
   } catch (e) {
-    const detail = String((e && e.message) || e);
-    const err = new Error(`${src.label}连不上`);
+    const detail = String((e && (e.detail || e.message)) || e);
+    const timeout = !!(e && e.timeout);
+    const err = new Error(`${src.label}${timeout ? '响应超时' : '连不上'}`);
     err.fail = {
       ok: false,
       src: src.key,
       label: src.label,
-      error: 'source_unreachable',
-      hint: `${src.label}连不上（连接层失败）。可能是源站宕机，也可能是本站出口被拒，过一会儿再试。`,
+      error: timeout ? 'source_timeout' : 'source_unreachable',
+      hint: timeout
+        ? `${src.label}超过 ${Math.round(SOURCE_TIMEOUT / 1000)} 秒没有响应，过一会儿再试，或换个源。`
+        : `${src.label}连不上（连接层失败）。可能是源站宕机，也可能是本站出口被拒，过一会儿再试。`,
       detail,
     };
     throw err;
@@ -849,10 +893,13 @@ const YC_JUNK = /公告|通知|请假|停更|休刊|感言|致歉|说明|抽奖|
  * 所以按「主 id → alt 候选」逐个试，第一个能解出图片的就用。
  */
 async function ycymhChapter(src, comicId, chapterId, alts, env) {
+  const started = Date.now();
   for (const cid of [chapterId, ...(alts || [])].slice(0, 3)) {
+    // 最多试三份副本：每份 8 秒、整体 20 秒封顶，别让阅读页转半分钟
+    if (Date.now() - started > 20000) break;
     let res;
     try {
-      res = await fetchSource(src, chapterPath(src, cid, comicId));
+      res = await fetchSource(src, chapterPath(src, cid, comicId), { timeout: 8000 });
     } catch {
       continue;
     }
@@ -943,6 +990,10 @@ async function proxyImage(url, request, env, ctx) {
   if (!/^https?:$/.test(target.protocol) || !hostAllowed(target, env)) {
     return json({ error: 'host_not_allowed', host: target.hostname }, 403);
   }
+  // 只允许默认端口（80/443）：别让人拿这台 Worker 去戳别人主机上的其它服务
+  if (target.port && target.port !== '80' && target.port !== '443') {
+    return json({ error: 'bad_port', host: target.hostname, port: target.port }, 400);
+  }
 
   // 缓存键用「规范化后的图片地址」，避免别人用不同 query 打穿缓存
   const keyUrl = new URL(target.toString());
@@ -958,7 +1009,15 @@ async function proxyImage(url, request, env, ctx) {
   }
 
   // 图床校验 Referer（裸请求 403），请求头由 imgHeaders 按源给
-  const upstream = await fetch(target.toString(), { headers: imgHeaders(target, env) });
+  let upstream;
+  try {
+    upstream = await fetchT(target.toString(), { headers: imgHeaders(target, env) }, IMAGE_TIMEOUT);
+  } catch (e) {
+    return json(
+      { error: e && e.timeout ? 'upstream_timeout' : 'upstream_failed', hint: '图床没有响应', url: target.toString() },
+      502
+    );
+  }
 
   if (!upstream.ok) {
     return json({ error: 'upstream_failed', status: upstream.status, url: target.toString() }, 502);
@@ -971,11 +1030,18 @@ async function proxyImage(url, request, env, ctx) {
   }
 
   // 图床偶尔会把错误页（HTML）当图片返回；本站是独立域名，直接拒掉，别让它以同源内容落进浏览器。
+  // 只认位图后缀的类型：SVG 能带脚本，一旦以同源 image/svg+xml 返回就成了 XSS 口子，必须排除。
   // 部分 CDN 对 webp 只给 application/octet-stream，这种要放行。
+  const IMG_TYPE_OK =
+    /^image\/(?:jpeg|pjpeg|png|webp|gif|avif|apng|bmp|x-icon|vnd\.microsoft\.icon)\b/i;
   const ctype = upstream.headers.get('content-type') || '';
-  const typeOk = !ctype || /^image\//i.test(ctype) || /^application\/octet-stream$/i.test(ctype);
+  const typeOk =
+    !ctype || IMG_TYPE_OK.test(ctype) || /^application\/octet-stream$/i.test(ctype);
   if (!typeOk) {
-    return json({ error: 'not_image', hint: '图床返回的不是图片', url: target.toString() }, 502);
+    return json(
+      { error: 'not_image', hint: '图床返回的不是位图（SVG/HTML 一律拒收）', type: ctype, url: target.toString() },
+      502
+    );
   }
 
   // 图片名是内容哈希，永不变 → 可以长缓存
@@ -1007,14 +1073,17 @@ async function searchFetch(src, q, env) {
       '/search?token=' + encodeURIComponent(String((env && env.RELAY_TOKEN) || '').trim()) +
       '&src=' + encodeURIComponent(src.key) +
       '&key=' + encodeURIComponent(q);
-    try {
-      const r = await fetch(u, { headers: { accept: 'text/html' } });
+try {
+      const r = await fetchT(u, { headers: { accept: 'text/html' } }, SEARCH_TIMEOUT);
       if (r.ok) return r;
     } catch (e) {
-      // 中转连不上：走下面的直连兜底
+      // 中转连不上 / 超时：走下面的直连兜底
     }
   }
-  return fetchSourceSafe(src, searchPath(src, q), searchRequest(src, q));
+  return fetchSourceSafe(src, searchPath(src, q), {
+    ...(searchRequest(src, q) || {}),
+    timeout: SEARCH_TIMEOUT,
+  });
 }
 
 async function searchOne(src, q, ctx, env) {
@@ -1124,13 +1193,7 @@ const RECENT_TIMEOUT = 10000;
 
 /** 更新榜列表页动辄几十万字，某个源卡住时别把整页拖到 20 秒 */
 async function recentFetch(src, path) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), RECENT_TIMEOUT);
-  try {
-    return await fetchSourceSafe(src, path, { signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchSourceSafe(src, path, { timeout: RECENT_TIMEOUT });
 }
 
 /** 单个源的更新榜：返回 { items, error?, hint? }，失败不抛错（不影响其它源）
@@ -1651,15 +1714,19 @@ export default {
          * MangaBZ（逐页调 chapterimage.ashx 解 packer）都不走 AES 参数那套。 */
         if (typeof hook === 'function') {
           const get = (u, ref) =>
-            fetch(u, {
-              headers: {
-                'user-agent': UA,
-                referer: ref || src.referer,
-                accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                'accept-language': 'zh-CN,zh;q=0.9',
+            fetchT(
+              u,
+              {
+                headers: {
+                  'user-agent': UA,
+                  referer: ref || src.referer,
+                  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                  'accept-language': 'zh-CN,zh;q=0.9',
+                },
+                redirect: 'follow',
               },
-              redirect: 'follow',
-            }).then((r) => r.text());
+              SOURCE_TIMEOUT
+            ).then((r) => r.text());
 
           let got = null;
           try {
