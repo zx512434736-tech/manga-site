@@ -319,6 +319,22 @@ function cachePut(ck, res, ttl, ctx) {
   );
 }
 
+/** 并发闸门：一次最多跑 n 个，其余排队。
+ *  更新检查一轮要问 30 部，全放出去会同时拉起 30 个请求 + 30 份大页面文本（内存和正则 CPU 都是尖峰），
+ *  源站看着也像被扫描。串行又太慢，所以取一个折中窗口。 */
+async function mapLimit(list, n, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(n, list.length) }, async () => {
+    while (next < list.length) {
+      const i = next++;
+      out[i] = await fn(list[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -1170,6 +1186,7 @@ async function searchOne(src, q, ctx, env) {
  * 前端另有 30 分钟节流，两层加起来不会把源站当靶子。
  */
 const UPD_TTL = 900;
+const UPD_CONCURRENCY = 10; // 单次批量内同时在跑的上游请求数（一次最多 30 部）
 
 /** 单部漫画的更新摘要；失败也返回结构，让前端只跳过这一部 */
 async function comicSummary(src, id, ctx) {
@@ -1623,12 +1640,12 @@ export default {
         }
         // 免费额度单请求 50 个子请求，30 部留够余量；多余的让前端下一批再问
         const picked = items.slice(0, 30);
-        const list = await Promise.all(
-          picked.map(async (it) => {
-            const sum = await comicSummary(SOURCES[it.src], it.id, ctx);
-            return { key: it.key, src: it.src, id: it.id, ...sum };
-          })
-        );
+        // 并发 10：30 部最多 3 波，峰值请求只有原来的 1/3。
+        // 取 6 会更省，但冷启动时 30 部要排 5 波，反而比原来慢；10 是延迟和峰值的折中。
+        const list = await mapLimit(picked, UPD_CONCURRENCY, async (it) => {
+          const sum = await comicSummary(SOURCES[it.src], it.id, ctx);
+          return { key: it.key, src: it.src, id: it.id, ...sum };
+        });
         return json({ ok: true, ts: Date.now(), count: list.length, skipped: items.length - picked.length, list });
       }
 
