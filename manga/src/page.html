@@ -2022,6 +2022,7 @@
           if (dimsMap) dimsMap.set(src, v);
           idbPut(src, v);
         }
+        invalidateTops(); // 这张图撑开后，下面所有页的位置都变了
         reapply();
       });
       im.addEventListener('error', () => {
@@ -2041,6 +2042,37 @@
     reader.appendChild(frag);
     preloadAhead(1);
 
+    /* ---- 页码定位：一次量好每页的绝对位置，滚动时二分找 ----
+       原来每次 scroll 都 querySelectorAll + 逐页 getBoundingClientRect：
+       179 页的章节读到后半程，每帧要量一百多个元素，中低端手机上必掉帧。
+       现在位置表只在「布局真的变了」时失效（图片撑开、换图片宽度、窗口尺寸变化）。 */
+    const pageWraps = [...reader.querySelectorAll('.pwrap')];
+    let pageTops = null; // null = 位置表需要重新量
+
+    function invalidateTops() {
+      pageTops = null;
+    }
+    function measureTops() {
+      pageTops = pageWraps.map((w) => w.getBoundingClientRect().top + window.scrollY);
+    }
+    /** 视口顶端落在第几页（1 起）。y 用小偏移 +10，跟原来的判定保持一致 */
+    function currentPage(y) {
+      if (!pageTops) measureTops();
+      let lo = 0;
+      let hi = pageTops.length - 1;
+      let hit = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (pageTops[mid] <= y) { hit = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      return Math.max(1, hit + 1); // 一页都没到（视口在最顶上/之上）也算第 1 页
+    }
+    function pageInfo() {
+      return [Math.max(1, currentPage(window.scrollY + 10)), pageWraps.length || 1];
+    }
+    // 图片按真实比例撑开后高度会变，位置表跟着作废
+    window.addEventListener('resize', invalidateTops);
+
     // 尺寸表晚到时补上比例，避免图片加载前的空白高度
     dimsP.then((m) => {
       if (!m) return;
@@ -2050,6 +2082,7 @@
           (im.complete && im.naturalWidth ? [im.naturalWidth, im.naturalHeight] : null);
         if (v) im.style.aspectRatio = v[0] + ' / ' + v[1];
       });
+      invalidateTops(); // 一次补一批比例，量一次就够
     });
 
     /* ---- 进度与位置 ---- */
@@ -2088,7 +2121,12 @@
     };
 
     let lastPersist = 0;
-    const onScroll = () => {
+    // 滚动回调每帧最多跑一次：一次滚动事件里同时读 scrollHeight、改样式、算页码，
+    // 不合并的话一帧能触发好几次，全是重复的强制布局。
+    let scrollQueued = false;
+    let stopped = false; // 离开阅读页后，排队中的 rAF 回调直接丢掉
+    const paintScroll = () => {
+      if (stopped) return;
       const r = ratioNow();
       bar.style.transform = 'scaleX(' + r + ')';
       updateSlider();
@@ -2099,6 +2137,14 @@
       }
       const now = Date.now();
       if (now - lastPersist > 1200) { lastPersist = now; persist(); }
+    };
+    const onScroll = () => {
+      if (scrollQueued) return;
+      scrollQueued = true;
+      requestAnimationFrame(() => {
+        scrollQueued = false;
+        paintScroll();
+      });
     };
 
     const go = (id) => { persist(); location.hash = '#/r/' + src + '/' + comicId + '/' + id; };
@@ -2153,16 +2199,6 @@
     const pageRange = document.getElementById('pageRange');
     const pageNum = document.getElementById('pageNum');
 
-    function pageInfo() {
-      const list = [...reader.querySelectorAll('.pwrap')];
-      const y = window.scrollY + 10;
-      let n = 1;
-      for (let i = 0; i < list.length; i++) {
-        const top = list[i].getBoundingClientRect().top + window.scrollY;
-        if (top <= y) n = i + 1; else break;
-      }
-      return [n, list.length || 1];
-    }
     function updateSlider() {
       const [n, total] = pageInfo();
       if (pageNum) pageNum.textContent = n + ' / ' + total;
@@ -2229,6 +2265,7 @@
     const applyLook = () => {
       document.body.classList.remove('rw-narrow', 'rw-normal', 'rw-wide', 'rbg-dark', 'rbg-black', 'rbg-paper');
       document.body.classList.add('rw-' + rw, 'rbg-' + rbg);
+      invalidateTops(); // 图片宽度变了，每页高度跟着变，位置表作废
     };
     applyLook();
 
@@ -2282,6 +2319,7 @@
     }
 
     cleanup = () => {
+      stopped = true;
       persist();
       prefetchTimers.forEach(clearTimeout);
       clearTimeout(uiTimer);
@@ -2291,6 +2329,7 @@
       reader.removeEventListener('pointerup', onTapUp);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', invalidateTops);
       window.removeEventListener('wheel', onIntent);
       window.removeEventListener('touchstart', onIntent);
       document.removeEventListener('visibilitychange', onVis);
