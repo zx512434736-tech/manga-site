@@ -187,9 +187,24 @@ function cacheTag() {
 const getRule = (src) => RULES[src.kind] || RULES[src.key] || RULES[DEFAULT_SRC];
 const pathsOf = (src) => getRule(src).paths || RULES[DEFAULT_SRC].paths;
 
+/** 取 src 参数：没写就用默认源；写了但不认识返回 null。
+ *  以前打错一个字（?src=msdd）会静默返回漫士多的数据，看着像"搜到了"，很难发现。 */
 function pickSource(url) {
-  const k = (url.searchParams.get('src') || DEFAULT_SRC).toLowerCase();
-  return SOURCES[k] || SOURCES[DEFAULT_SRC];
+  const k = (url.searchParams.get('src') || '').trim().toLowerCase();
+  if (!k) return SOURCES[DEFAULT_SRC];
+  return SOURCES[k] || null;
+}
+
+/** 参数里写了 src 但不存在时的统一回应 */
+function badSrc(url) {
+  return json(
+    {
+      error: 'bad_src',
+      src: (url.searchParams.get('src') || '').slice(0, 20),
+      hint: `没有这个源，可用：${Object.keys(SOURCES).join(' / ')}`,
+    },
+    400
+  );
 }
 
 /* ---------- 小工具 ---------- */
@@ -296,7 +311,7 @@ async function mapLimit(list, n, fn) {
 }
 
 function json(data, status = 200) {
-  return new Response(JSON.stringify(data, null, 2), {
+  return new Response(JSON.stringify(data), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
@@ -1444,9 +1459,9 @@ export default {
         if (!q) return json({ error: 'missing_q' }, 400);
 
         const only = url.searchParams.get('src');
-        const pool = only
-          ? [pickSource(url)]
-          : Object.values(SOURCES).filter((s) => s.searchable);
+        const one = only ? pickSource(url) : null;
+        if (only && !one) return badSrc(url);
+        const pool = one ? [one] : Object.values(SOURCES).filter((s) => s.searchable);
 
         const groups = await Promise.all(
           pool.map(async (s) => {
@@ -1489,7 +1504,9 @@ export default {
       /* ---------- 全站最近更新榜：不带 src 就聚各源 ---------- */
       if (url.pathname === '/api/recent') {
         const only = url.searchParams.get('src');
-        const pool = (only ? [pickSource(url)] : Object.values(SOURCES)).filter(
+        const one = only ? pickSource(url) : null;
+        if (only && !one) return badSrc(url);
+        const pool = (one ? [one] : Object.values(SOURCES)).filter(
           (s) => !s.noFeed && getRule(s).recent && pathsOf(s).recent
         );
         if (!pool.length) {
@@ -1610,6 +1627,8 @@ export default {
       }
 
       const src = pickSource(url);
+      // 到这里 src 只会是 null（参数里写了个不存在的源）→ 明确报错，别退化成默认源
+      if (!src) return badSrc(url);
 
       /* ---------- 目录 ---------- */
       if (url.pathname === '/api/comic') {

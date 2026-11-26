@@ -107,6 +107,8 @@
     line-height:22px;text-align:center;opacity:0;transition:.15s;
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
   .card:hover .del{opacity:1}
+  /* 触屏没有 hover：不这样写等于「手机上删不掉书」 */
+  @media (hover:none){ .card .del{opacity:.85} }
   /* 更新页：书架标记 / 直达最新话 */
   .card .inlib{display:inline-block;margin-right:6px;padding:0 5px;border-radius:6px;
     background:rgba(94,234,212,.14);color:#7ff0dd;font-size:11px;line-height:16px;vertical-align:1px}
@@ -913,6 +915,7 @@
     source_unreachable: '连不上，可能是源站宕机了。',
     source_changed: '源站改版了，需要更新解析规则——跟我说一声，我去改。',
     dead_link: '这一部在源站已经没了（下架或换了地址）。',
+    bad_src: '这个源不存在——多半是地址里的 src 参数写错了。',
     no_images: '这一话的图片清单是空的，源站数据问题。',
   };
   const errTip = (code) => ERR_TIP[code] || '等会儿重试，或换一个源。';
@@ -1911,6 +1914,8 @@
     const chs = comic ? comic.chapters : [];
     const idx = chs.findIndex((c) => c.id === chapterId);
     const chName = data.title || (idx >= 0 ? chs[idx].name : chapterId);
+    // 标签页标题带上作品和话名：切回来一眼知道看到哪，书签也认得出来
+    document.title = chName + (comic && comic.title ? ' · ' + comic.title : '') + ' · 漫栈';
     // 源站页面给了上一/下一章就用它，没给（异次元）就按目录顺序推
     const prevId = data.prev || (idx > 0 ? chs[idx - 1].id : null);
     const nextId = data.next || (idx >= 0 && idx < chs.length - 1 ? chs[idx + 1].id : null);
