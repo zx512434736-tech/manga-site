@@ -1100,10 +1100,15 @@
       const cid = h.comicId || hkey.slice(hkey.indexOf(':') + 1);
       const c = all.find((x) => x.id === cid && (x.src || 'msd') === hsrc) || {};
       const title = h.comicTitle || c.title || cid;
-      const total = Number(h.total) || Number(c.total) || 0;
-      const rno = Number(h.no) > 0 ? Number(h.no) : (noFromName(h.chapterName) || Number(h.index) || 0);
-      const pct = total ? Math.min(100, Math.max(0, Math.round((rno / total) * 100))) : 0;
-      const left = total ? Math.max(0, total - rno) : 0;
+      // 进度要按「目录里的位置」算，不能拿话号跟条数相减：
+      // 有的源（漫画1234）目录里混着几十章「只有名字、没有话号」的条目，
+      // 这种书 maxNo 远小于目录条数，用话号算会凭空多出「剩 N 话」。
+      const total = Number(c.total) || Number(h.total) || 0;
+      const pos = Number(h.index) > 0 ? Number(h.index) : 0;
+      const rno = Number(h.no) > 0 ? Number(h.no) : (noFromName(h.chapterName) || 0);
+      const done = Math.min(pos || rno, total || Infinity) || 0;
+      const pct = total ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0;
+      const left = total ? Math.max(0, total - done) : 0;
       const cover = c.cover ? imgUrl(c.cover) : '';
       const readerHref = `#/r/${esc(hsrc)}/${esc(cid)}/${esc(h.chapterId)}`;
       heroHtml = `
@@ -1114,7 +1119,7 @@
           <h2>${esc(title)}</h2>
           <p>读到 ${esc(h.chapterName || '未开始')}${total ? ' · 共 ' + total + ' 话' : ''}</p>
           <div class="hero-bar"><i style="width:${pct}%"></i></div>
-          <div class="hero-meta"><span>已读 ${pct}%</span>${total ? `<span>剩 ${left} 话</span>` : ''}</div>
+          <div class="hero-meta"><span>已读 ${pct}%</span>${total ? `<span>${left ? `剩 ${left} 话` : '已追平最新话'}</span>` : ''}</div>
         </div>
         <div class="hero-actions">
           <a class="btn primary" href="${readerHref}">继续阅读</a>
