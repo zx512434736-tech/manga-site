@@ -27,7 +27,7 @@ manga/                     ← 实际部署的 Worker 项目
 
 design/                    早期 UI 方向稿（ui-directions.html 是源文件）
 scripts/probe-2026-11-25/  一次性的源站体检脚本与产物，仅作历史记录
-docs/NOTES.md              架构决策与踩坑清单（脱敏）
+docs/NOTES.md              架构决策、踩坑清单、七步优化演进记录、改动方法论（脱敏）
 ```
 
 ## 本地开发
