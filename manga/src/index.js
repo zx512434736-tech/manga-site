@@ -1215,6 +1215,73 @@ async function comicSummary(src, id, ctx) {
   return out;
 }
 
+/* ---------- 书架 / 进度同步 ----------
+ * 单用户站点：KV 分区键由 SITE_TOKEN 派生，用户不用再记一个「同步码」。
+ * 存的是书架元数据 + 阅读进度（几 KB），不含任何图片。
+ * 注意：换 SITE_TOKEN 等于换了一个空分区（旧数据还在 KV 里，只是不再被读到）。
+ */
+const SYNC_MAX_BYTES = 256 * 1024;
+const SYNC_MAX_BOOKS = 300;
+const SYNC_MAX_HIST = 2000;
+const SYNC_MAX_GONE = 500;
+const SYNC_KEY_RE = /^[A-Za-z0-9_:-]{3,60}$/;
+
+async function syncStoreKey(env) {
+  if (!env.SITE_TOKEN) return null;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sync|' + env.SITE_TOKEN));
+  const hash = [...new Uint8Array(buf)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `sync:v1:${hash}`;
+}
+
+/** 只收认识的字段、限制长度和条数：KV 里的东西不能由客户端随便塞 */
+function cleanSyncDoc(body) {
+  const doc = { at: Date.now(), shelf: [], hist: {}, gone: {} };
+
+  for (const b of (Array.isArray(body && body.shelf) ? body.shelf : []).slice(0, SYNC_MAX_BOOKS)) {
+    if (!b || typeof b.id !== 'string' || !/^[A-Za-z0-9_-]{2,40}$/.test(b.id)) continue;
+    const src = String(b.src || DEFAULT_SRC).toLowerCase();
+    if (!SOURCES[src]) continue;
+    doc.shelf.push({
+      id: b.id,
+      src,
+      title: String(b.title || '').slice(0, 200),
+      author: String(b.author || '').slice(0, 120),
+      cover: String(b.cover || '').slice(0, 600),
+      total: Number(b.total) || 0,
+      maxNo: Number(b.maxNo) || 0,
+      series: String(b.series || '').slice(0, 120),
+      readable: b.readable !== false,
+      addedAt: Number(b.addedAt) || 0,
+    });
+  }
+
+  const histIn = (body && body.hist) || {};
+  for (const k of Object.keys(histIn).slice(0, SYNC_MAX_HIST)) {
+    const h = histIn[k];
+    if (!h || typeof h !== 'object' || !SYNC_KEY_RE.test(k)) continue;
+    doc.hist[k] = {
+      chapterId: String(h.chapterId || '').slice(0, 40),
+      chapterName: String(h.chapterName || '').slice(0, 160),
+      no: Number(h.no) || 0,
+      comicTitle: String(h.comicTitle || '').slice(0, 200),
+      comicId: String(h.comicId || '').slice(0, 40),
+      src: String(h.src || '').slice(0, 20),
+      index: Number(h.index) || 0,
+      total: Number(h.total) || 0,
+      ratio: Math.min(1, Math.max(0, Number(h.ratio) || 0)),
+      ts: Number(h.ts) || 0,
+    };
+  }
+
+  // 删除墓碑：没有它的话，「PC 上删掉的书」会被手机的旧书架原样复活
+  const goneIn = (body && body.gone) || {};
+  for (const k of Object.keys(goneIn).slice(0, SYNC_MAX_GONE)) {
+    if (SYNC_KEY_RE.test(k)) doc.gone[k] = Number(goneIn[k]) || 0;
+  }
+
+  return doc;
+}
+
 /* ---------- 全站最近更新榜 ----------
  * 取各源自己的「最近更新」列表页，不需要书架、也不看用户收藏。
  * 每个源一次列表页抓取 → 边缘缓存 10 分钟（列表页变化以分钟计，10 分钟够新）。
@@ -1626,6 +1693,46 @@ export default {
         return json({ ok: true, ts: Date.now(), count: list.length, skipped: items.length - picked.length, list });
       }
 
+      /* ---------- 书架 / 进度同步 ---------- */
+      if (url.pathname === '/api/sync') {
+        const key = await syncStoreKey(env);
+        if (!key || !env.FEED) {
+          return json({ error: 'sync_unavailable', hint: '同步需要 KV 绑定和 SITE_TOKEN' }, 500);
+        }
+
+        if (request.method === 'GET') {
+          const doc = await env.FEED.get(key, 'json');
+          if (!doc || typeof doc !== 'object') {
+            return json({ ok: true, empty: true, at: 0, shelf: [], hist: {}, gone: {} });
+          }
+          return json({
+            ok: true,
+            empty: false,
+            at: doc.at || 0,
+            shelf: doc.shelf || [],
+            hist: doc.hist || {},
+            gone: doc.gone || {},
+          });
+        }
+
+        if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+
+        const raw = await request.text();
+        if (raw.length > SYNC_MAX_BYTES) {
+          return json({ error: 'too_large', hint: '同步数据超过 256KB，先清理一下书架' }, 413);
+        }
+        let body = null;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          return json({ error: 'bad_json' }, 400);
+        }
+
+        const doc = cleanSyncDoc(body);
+        await env.FEED.put(key, JSON.stringify(doc));
+        return json({ ok: true, at: doc.at, books: doc.shelf.length, hist: Object.keys(doc.hist).length });
+      }
+
       const src = pickSource(url);
       // 到这里 src 只会是 null（参数里写了个不存在的源）→ 明确报错，别退化成默认源
       if (!src) return badSrc(url);
@@ -1885,6 +1992,7 @@ export default {
             '/api/recent',
             '/api/recent?src=msd',
             '/api/sources',
+            '/api/sync （GET 拉 / POST 推：书架 + 阅读进度）',
             '/api/chapter?id=&src=&comic=&alt=&series=',
             '/img?u=',
           ],

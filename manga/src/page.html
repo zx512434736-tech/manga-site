@@ -375,7 +375,7 @@
   'use strict';
 
   const APP = document.getElementById('app');
-  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
+  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', gone: 'mk.gone', syncAt: 'mk.syncAt', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
   const comicCache = new Map();
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -524,6 +524,119 @@
     }
     return data;
   }
+
+  async function apiPost(path, body) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) {
+      const err = new Error(data.hint || data.detail || data.error || ('HTTP ' + res.status));
+      err.code = data.error; err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  /* ---------------- 多设备同步 ----------------
+   * 服务端按访问令牌派生分区，所以电脑和手机天然是同一个抽屉，不用输同步码。
+   * 合并规则：书架按 key 并集（后加的为准）、阅读进度按 ts 取新、
+   * 删除记「墓碑」，否则手机上会出现「PC 删掉的书又回来了」。
+   */
+  const SYNC_PULL_EVERY = 30 * 60 * 1000; // 打开书架时最多 30 分钟拉一次
+  const SYNC_PUSH_EVERY = 60 * 1000; // 切后台 / 关页时最多 60 秒推一次
+  let syncBusy = false;
+  let syncPushedAt = 0;
+
+  const goneMap = () => load(LS.gone, {});
+  function markGone(key) {
+    const g = goneMap();
+    g[key] = Date.now();
+    save(LS.gone, g);
+  }
+
+  /** 把远端文档并进本地；返回合并进来的阅读记录条数 */
+  function mergeRemote(remote) {
+    const gone = { ...goneMap(), ...((remote && remote.gone) || {}) };
+
+    const byKey = new Map();
+    for (const b of shelf()) byKey.set(itemKey(b.src || 'msd', b.id), b);
+    for (const b of (remote && remote.shelf) || []) {
+      if (!b || !b.id || !SOURCES[b.src || 'msd']) continue;
+      const k = itemKey(b.src || 'msd', b.id);
+      const cur = byKey.get(k);
+      if (!cur) { byKey.set(k, b); continue; }
+      if ((b.addedAt || 0) > (cur.addedAt || 0)) byKey.set(k, { ...cur, ...b });
+    }
+    // 墓碑时间晚于这本书的添加时间 → 说明确实是在某台设备上删掉的，别复活
+    for (const [k, ts] of Object.entries(gone)) {
+      const cur = byKey.get(k);
+      if (cur && ts > (cur.addedAt || 0)) byKey.delete(k);
+    }
+    save(LS.comics, [...byKey.values()]);
+    save(LS.gone, gone);
+
+    const hist = load(LS.hist, {});
+    let merged = 0;
+    for (const [k, h] of Object.entries((remote && remote.hist) || {})) {
+      if (!h || !h.chapterId) continue;
+      const cur = hist[k];
+      if (!cur || (h.ts || 0) > (cur.ts || 0)) { hist[k] = h; merged++; }
+    }
+    if (merged) save(LS.hist, hist);
+    return merged;
+  }
+
+  const syncPayload = () => ({ shelf: shelf(), hist: load(LS.hist, {}), gone: goneMap() });
+
+  /** mode: 'both'（默认，拉+推）| 'pull'（只拉）| 'push'（只推） */
+  async function syncNow(mode) {
+    if (syncBusy) return { ok: false, busy: true };
+    syncBusy = true;
+    try {
+      let merged = 0;
+      if (mode !== 'push') {
+        const remote = await api('/api/sync');
+        merged = remote && remote.empty ? 0 : mergeRemote(remote);
+      }
+      if (mode !== 'pull') await apiPost('/api/sync', syncPayload());
+      save(LS.syncAt, Date.now());
+      if (merged && (!location.hash || location.hash === '#/')) viewHome();
+      return { ok: true, merged };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  /** 关页/切后台时推一次：用 keepalive，页面正在关闭也能发出去 */
+  function pushSync() {
+    if (Date.now() - syncPushedAt < SYNC_PUSH_EVERY) return;
+    syncPushedAt = Date.now();
+    try {
+      fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(syncPayload()),
+        keepalive: true,
+      }).catch(() => {});
+    } catch { /* 发的出去就发，发不出去下次再补 */ }
+  }
+
+  const syncAgo = () => {
+    const ts = Number(load(LS.syncAt, 0)) || 0;
+    if (!ts) return '还没同步过';
+    const m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return '刚刚';
+    if (m < 60) return m + ' 分钟前';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + ' 小时前';
+    return Math.floor(h / 24) + ' 天前';
+  };
 
   async function getComic(id, src, fresh) {
     const ck = src + ':' + id;
@@ -1040,19 +1153,35 @@
     m.innerHTML = `
       <div class="sheet">
         <button class="btn close">关闭</button>
-        <h3>书架备份</h3>
-        <div class="sub">导出会生成一个 JSON 文件；导入是合并，不会覆盖已有的书和进度。</div>
+        <h3>书架备份与同步</h3>
+        <div class="sub">同步走你自己的 Worker：书架和阅读进度在电脑 / 手机之间互通。导出只是备份，导入是合并。</div>
         <div class="cbtns">
-          <button class="btn primary" id="bkExp">导出书架</button>
+          <button class="btn primary" id="bkSync">立即同步</button>
+          <button class="btn" id="bkExp">导出书架</button>
           <button class="btn" id="bkImp">导入备份</button>
           <input type="file" id="bkFile" accept="application/json,.json" hidden />
         </div>
+        <div class="sub" id="bkTip">上次同步：${esc(syncAgo())}</div>
       </div>`;
     document.body.appendChild(m);
     const close = () => m.remove();
     m.addEventListener('click', (e) => { if (e.target === m) close(); });
     m.querySelector('.close').onclick = close;
     m.querySelector('#bkExp').onclick = exportShelf;
+    const tip = m.querySelector('#bkTip');
+    const sb = m.querySelector('#bkSync');
+    if (sb) sb.onclick = async () => {
+      if (sb.disabled) return;
+      const label = sb.textContent;
+      sb.disabled = true;
+      sb.textContent = '同步中…';
+      const r = await syncNow('both');
+      sb.disabled = false;
+      sb.textContent = label;
+      if (tip) tip.textContent = '上次同步：' + syncAgo();
+      if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : '已同步，没有新变化');
+      else toast('同步失败：' + (r.error || '未知错误'));
+    };
     const f = m.querySelector('#bkFile');
     m.querySelector('#bkImp').onclick = () => f.click();
     f.onchange = () => {
@@ -1318,6 +1447,7 @@
         const id = p > 0 ? raw.slice(p + 1) : raw;
         if (!confirm('从书架移除这部？（阅读进度一起删掉，漫画本身不受影响）')) return;
         save(LS.comics, shelf().filter((x) => !((x.src || 'msd') === cs && x.id === id)));
+        markGone(itemKey(cs, id)); // 记墓碑，否则下次同步会被别的设备的旧书架复活
         const hk = itemKey(cs, id);
         const h = load(LS.hist, {});
         delete h[hk];
@@ -2366,6 +2496,19 @@
   }
 
   window.addEventListener('hashchange', route);
+
+  /* 打开就拉一次远端：手机上打开也能接上电脑看到的地方（30 分钟内不重复拉）。
+     推送放在切后台 / 关页时，避免边看边写把 KV 写爆。 */
+  if (Date.now() - (Number(load(LS.syncAt, 0)) || 0) > SYNC_PULL_EVERY) {
+    syncNow('pull').then((r) => {
+      if (r && r.ok && r.merged) toast(`已同步 ${r.merged} 条阅读记录`);
+    }).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') pushSync();
+  });
+  window.addEventListener('pagehide', pushSync);
+
   migrateLocalKeys();
   // 历史遗留的超量已读记录，开页面时顺手收一次
   const oldRead = load(LS.read, {});
