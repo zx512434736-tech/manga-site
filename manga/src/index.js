@@ -28,6 +28,7 @@ import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer } from './chapters.js';
 import { makeSyncTools } from './sync.js';
+import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -270,45 +271,10 @@ async function fetchT(url, init = {}, ms = SOURCE_TIMEOUT) {
 }
 
 /* ---------- 服务端响应缓存（目录 / 章节） ----------
- * 目录和章节是两个最热的接口，内容以分钟计变化，没必要每次都回源。
- * 缓存键统一带 cacheTag()：解析规则一改，键就变，旧缓存自动失效（不用手动清）。
- * 只缓存成功响应；错误码每次都现查，免得一次抖动把 10 分钟的「下架」钉住。
+ * 读写和「过期后先给旧的、后台刷新」的判定都在 cache.js；这里只放各接口的 TTL。
  */
-const COMIC_TTL = 600; // 目录 10 分钟
-const CHAPTER_TTL = 1800; // 章节图片清单 30 分钟
-
-/** 读缓存。命中时把 no-store 写回去：让浏览器别跟着缓存这份 JSON，
- *  否则用户按刷新拿到的还是旧目录，且服务端缓存失效了浏览器也不肯放手。 */
-async function cacheGet(ck) {
-  const hit = await caches.default.match(ck);
-  if (!hit) return null;
-  const res = new Response(hit.body, hit);
-  res.headers.set('x-cache', 'HIT');
-  res.headers.set('cache-control', 'no-store');
-  return res;
-}
-
-/** 写缓存。放 waitUntil 里跑，不拖慢这次响应；失败（超限等）就当没缓存，静默忽略。 */
-function cachePut(ck, res, ttl, ctx) {
-  if (!res.ok || !ctx || !ctx.waitUntil) return;
-  const body = res.clone().body;
-  if (!body) return;
-  ctx.waitUntil(
-    caches
-      .default
-      .put(
-        ck,
-        new Response(body, {
-          status: 200,
-          headers: {
-            'content-type': 'application/json; charset=utf-8',
-            'cache-control': `public, max-age=${ttl}`,
-          },
-        })
-      )
-      .catch(() => {})
-  );
-}
+const COMIC_TTL = 600; // 目录 10 分钟（过期后 6 小时内先给旧的、后台刷新）
+const CHAPTER_TTL = 1800; // 章节图片清单 30 分钟（不做 SWR：条目仍然 30 分钟就过期）
 
 /** 并发闸门：一次最多跑 n 个，其余排队。
  *  更新检查一轮要问 30 部，全放出去会同时拉起 30 个请求 + 30 份大页面文本（内存和正则 CPU 都是尖峰），
@@ -1584,47 +1550,56 @@ export default {
         const ck = new Request(
           `https://manga-cache.internal/comic?${await cacheTag()}&src=${src.key}&id=${encodeURIComponent(id)}`
         );
+        /** 回源 + 解析：缓存未命中和后台刷新都走这一条，保证两边结果一致 */
+        const load = async () => {
+          const res = await fetchSourceSafe(src, comicPath(src, id));
+          if (res.status === 404) {
+            // 站点是活的，只是没有这一部；不写健康度（既不是故障，也不是「源站能用」的证据）
+            return json(
+              {
+                error: 'dead_link',
+                src: src.key,
+                label: src.label,
+                hint: '源站上没有这一部（搜索结果是死链，或已下架/换地址）',
+              },
+              404
+            );
+          }
+          if (!res.ok) {
+            const fail = sourceFailure(src, res.status);
+            await markHealth(src, 'comic', fail.error, 'HTTP ' + res.status);
+            return json(fail, 502);
+          }
+          await markHealth(src, 'comic', 'ok', '');
+
+          const data = parseComic(src, await res.text(), id);
+          if (!data.total) {
+            await markHealth(src, 'comic', 'source_changed', '目录解析出 0 话');
+            return json(
+              {
+                error: 'source_changed',
+                src: src.key,
+                label: src.label,
+                hint: `${src.label}的页面能打开，但一话都没解析出来——多半是源站改版了，需要更新解析规则。`,
+              },
+              404
+            );
+          }
+          const out = json({ ok: true, ...common, origin: src.origin, series: null, ...data });
+          out.headers.set('x-cache', 'MISS');
+          return out;
+        };
+
         if (!forceFresh) {
-          const cached = await cacheGet(ck);
-          if (cached) return cached;
+          const hit = await cacheGet(ck, COMIC_TTL);
+          if (hit) {
+            // 过期但条目还在：先把旧的给出去，后台回源刷新（下次打开就是新的）
+            if (hit.stale) refreshLater(ck, load, COMIC_TTL, ctx);
+            return hit.res;
+          }
         }
-
-        const res = await fetchSourceSafe(src, comicPath(src, id));
-        if (res.status === 404) {
-          // 站点是活的，只是没有这一部；不写健康度（既不是故障，也不是「源站能用」的证据）
-          return json(
-            {
-              error: 'dead_link',
-              src: src.key,
-              label: src.label,
-              hint: '源站上没有这一部（搜索结果是死链，或已下架/换地址）',
-            },
-            404
-          );
-        }
-        if (!res.ok) {
-          const fail = sourceFailure(src, res.status);
-          await markHealth(src, 'comic', fail.error, 'HTTP ' + res.status);
-          return json(fail, 502);
-        }
-        await markHealth(src, 'comic', 'ok', '');
-
-        const data = parseComic(src, await res.text(), id);
-        if (!data.total) {
-          await markHealth(src, 'comic', 'source_changed', '目录解析出 0 话');
-          return json(
-            {
-              error: 'source_changed',
-              src: src.key,
-              label: src.label,
-              hint: `${src.label}的页面能打开，但一话都没解析出来——多半是源站改版了，需要更新解析规则。`,
-            },
-            404
-          );
-        }
-        const out = json({ ok: true, ...common, origin: src.origin, series: null, ...data });
-        out.headers.set('x-cache', 'MISS');
-        cachePut(ck, out, COMIC_TTL, ctx);
+        const out = await load();
+        cachePut(ck, out, COMIC_TTL, ctx, STALE_TTL);
         return out;
       }
 
@@ -1648,8 +1623,8 @@ export default {
             `&comic=${encodeURIComponent(comicId)}&alt=${encodeURIComponent(rawAlt)}`
         );
         if (!forceFresh) {
-          const cached = await cacheGet(ck);
-          if (cached) return cached;
+          const hit = await cacheGet(ck, CHAPTER_TTL);
+          if (hit) return hit.res; // 章节不做 SWR：30 分钟后回源一次，代价可控
         }
 
         if (src.kind === 'ycymh') {
