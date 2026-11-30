@@ -2172,11 +2172,6 @@
       </div>
       <button class="side prev" id="prevSide" ${prevId ? '' : 'disabled'} title="上一章（←）" aria-label="上一章">‹</button>
       <button class="side next" id="nextSide" ${nextId ? '' : 'disabled'} title="下一章（→）" aria-label="下一章">›</button>
-      ${data.warn === 'wrong_comic'
-        ? '<div class="notice" style="margin:10px 12px 0">这一话在源站串到了别的漫画（源站自己传错的）。可以直接看，也可以翻到下一话。</div>'
-        : data.warn === 'images_broken'
-          ? '<div class="notice" style="margin:10px 12px 0">这一话的图片在源站两个图床都取不到（源站自己缺文件），不是本站的问题，换一话试试。</div>'
-          : ''}
       <div class="reader" id="reader"></div>
       <div class="rbot" id="rbot">
         <div class="rb-slider">
