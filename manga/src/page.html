@@ -174,6 +174,10 @@
     font-size:18px;color:var(--dim);transition:.15s}
   .rbtn:hover{background:rgba(255,255,255,.08);color:#fff}
   .rbtn svg{width:17px;height:17px}
+  /* 顶栏收藏：已收藏 → 实心 + 主题青 */
+  .rbtn.on{color:var(--acc)}
+  .rbtn.on:hover{color:#fff;background:rgba(94,234,212,.12)}
+  .rbtn.on svg path{fill:currentColor}
   .rmid{min-width:0;text-align:center;padding:0 4px}
   .rtitle{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .rsub{font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2165,8 +2169,8 @@
           <button class="rbtn" id="rSet" title="阅读设置" aria-label="阅读设置">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
           </button>
-          <button class="rbtn" id="rFullTop" title="全屏" aria-label="全屏">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <button class="rbtn" id="rFav" title="收藏到书架" aria-label="收藏到书架">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.2L5 21V4.5a1 1 0 0 1 1-1z"/></svg>
           </button>
         </div>
       </div>
@@ -2484,8 +2488,6 @@
       } catch { toast('这个浏览器不支持全屏'); }
     };
     if (bFull) bFull.onclick = toggleFull;
-    const rFullTop = document.getElementById('rFullTop');
-    if (rFullTop) rFullTop.onclick = toggleFull;
     document.addEventListener('fullscreenchange', onFs);
 
     /* ---- 阅读设置：图片宽度 / 背景，记住选择 ---- */
@@ -2532,6 +2534,51 @@
     };
     const rSet = document.getElementById('rSet');
     if (rSet) rSet.onclick = openSet;
+
+    /* ---- 顶栏收藏（替换原 #rFullTop；全屏仍由底部 #bFull 提供） ---- */
+    const rFav = document.getElementById('rFav');
+    if (rFav) {
+      const TIP_ON = '点击取消收藏', TIP_OFF = '收藏到书架';
+      const favKey = itemKey(src, comicId);
+      // 传列表进来：find 与 filter 必须作用于同一个数组引用。
+      // shelf() 每次 JSON.parse 都是全新对象，另调一次再比 !== 会恒为 true，删不掉书。
+      const findIn = (list) => list.find((x) => (x.src || 'msd') === src &&
+        (String(x.id) === String(comicId) || (comic ? sameBook(x, comic) : false)));
+      const setFav = (on) => {
+        rFav.classList.toggle('on', on);
+        const tip = on ? TIP_ON : TIP_OFF;
+        rFav.title = tip; rFav.setAttribute('aria-label', tip);
+      };
+      // comic 可能为 null（目录接口失败）：按 已有书架条目 → mk.hist.comicTitle → comicId 兜底
+      const favPayload = () => {
+        const old = shelf().find((x) => (x.src || 'msd') === src && String(x.id) === String(comicId));
+        const h = load(LS.hist, {})[favKey] || {};
+        return {
+          comicId: comicId,          // putOnShelf 只认 comicId，绝不能传 normalize 的 id
+          title:  (comic && comic.title)  || (old && old.title)  || h.comicTitle || String(comicId),
+          author: (comic && comic.author) || (old && old.author) || '',
+          cover:  (comic && comic.cover)  || (old && old.cover)  || '',
+          total:  (comic && comic.total)  || (old && old.total)  || 0,
+          series: (comic && comic.series) || (old && old.series) || '',
+          readable: comic ? comic.readable !== false : (old ? old.readable !== false : true),
+        };
+      };
+      setFav(!!findIn(shelf()));                 // 初始状态
+      rFav.onclick = () => {
+        const list = shelf();                   // 一次取列表，下面 find + filter 共用它
+        const mine = findIn(list);
+        if (mine) {
+          save(LS.comics, list.filter((x) => x !== mine));  // 只移出书架，进度/已读/角标全不动
+          markGone(itemKey(mine.src || 'msd', mine.id));    // 记墓碑，免得被另一台设备的旧书架复活
+          setFav(false);
+          toast('已取消收藏（阅读进度保留）');
+        } else {
+          putOnShelf(favPayload(), src);
+          setFav(true);
+          toast('已收藏，进书架会自动检查新话');
+        }
+      };
+    }
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('keydown', onKey);
     window.addEventListener('wheel', onIntent, { passive: true });
