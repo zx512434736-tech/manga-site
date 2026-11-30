@@ -547,11 +547,13 @@
    * 服务端按访问令牌派生分区，所以电脑和手机天然是同一个抽屉，不用输同步码。
    * 合并规则：书架按 key 并集（后加的为准）、阅读进度按 ts 取新、
    * 删除记「墓碑」，否则手机上会出现「PC 删掉的书又回来了」。
+   * 同一套规则在 Worker 的 POST /api/sync 里也执行一遍（先合并再落库），
+   * 这样两台设备一前一后关页，后推的旧书架也不会把先加的新书顶掉。
    */
   const SYNC_PULL_EVERY = 30 * 60 * 1000; // 打开书架时最多 30 分钟拉一次
-  const SYNC_PUSH_EVERY = 60 * 1000; // 切后台 / 关页时最多 60 秒推一次
+  const SYNC_PUSH_EVERY = 5 * 60 * 1000;  // 可见时每 5 分钟补推一次（内容没变就不发；KV 免费额度 1000 写/天）
+  const SYNC_KEEPALIVE_MAX = 60000;       // 浏览器 keepalive 请求体上限约 64KB，留点余量
   let syncBusy = false;
-  let syncPushedAt = 0;
 
   const goneMap = () => load(LS.gone, {});
   function markGone(key) {
@@ -599,17 +601,24 @@
 
   const syncPayload = () => ({ shelf: shelf(), hist: load(LS.hist, {}), gone: goneMap() });
 
-  /** mode: 'both'（默认，拉+推）| 'pull'（只拉）| 'push'（只推） */
+  /** mode: 'both'（默认：推 → 服务端合并 → 把合并结果并进本地）| 'pull'（只拉）| 'push'（只推） */
   async function syncNow(mode) {
     if (syncBusy) return { ok: false, busy: true };
     syncBusy = true;
     try {
       let merged = 0;
-      if (mode !== 'push') {
+      if (mode === 'pull') {
         const remote = await api('/api/sync');
         merged = remote && remote.empty ? 0 : mergeRemote(remote);
+      } else {
+        // 服务端会先和 KV 里的旧文档合并再落库，所以这里不必先拉一次；
+        // 它把合并结果回给客户端，于是「推」同时也完成了一次拉取。
+        const payload = syncPayload();
+        const body = JSON.stringify(payload);
+        const res = await apiPost('/api/sync', payload);
+        pushState.last = body;
+        if (res && res.doc) merged = mergeRemote(res.doc);
       }
-      if (mode !== 'pull') await apiPost('/api/sync', syncPayload());
       save(LS.syncAt, Date.now());
       if (merged && (!location.hash || location.hash === '#/')) viewHome();
       return { ok: true, merged };
@@ -620,18 +629,35 @@
     }
   }
 
-  /** 关页/切后台时推一次：用 keepalive，页面正在关闭也能发出去 */
-  function pushSync() {
-    if (Date.now() - syncPushedAt < SYNC_PUSH_EVERY) return;
-    syncPushedAt = Date.now();
+  /** 推送状态：上次成功发出去的内容 + 是否在飞 */
+  const pushState = { last: '', inFlight: false };
+
+  /** 推一次，返回 'sent' | 'unchanged' | 'too_large' | 'busy' | 'error'。
+   *  keepalive=true 只用于「页面正在关闭」：浏览器的 keepalive 请求体上限约 64KB，
+   *  300 部书架大约 100KB，这种时候发出去也只会失败。所以大书架在这里直接跳过，
+   *  交给可见时每 5 分钟的定时推送补上。 */
+  function pushSync(keepalive) {
+    if (pushState.inFlight) return 'busy';
+    let body;
+    try { body = JSON.stringify(syncPayload()); } catch { return 'error'; }
+    if (body === pushState.last) return 'unchanged';           // 内容没变，省一次 KV 写
+    const bytes = new TextEncoder().encode(body).length;
+    if (keepalive && bytes > SYNC_KEEPALIVE_MAX) return 'too_large';
+    pushState.inFlight = true;
     try {
       fetch('/api/sync', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(syncPayload()),
-        keepalive: true,
-      }).catch(() => {});
-    } catch { /* 发的出去就发，发不出去下次再补 */ }
+        body,
+        keepalive: !!keepalive,
+      }).then((r) => {
+        if (r && r.ok) pushState.last = body;
+      }).catch(() => {}).finally(() => { pushState.inFlight = false; });
+    } catch {
+      pushState.inFlight = false;
+      return 'error';
+    }
+    return 'sent';
   }
 
   const syncAgo = () => {
@@ -2508,16 +2534,20 @@
   window.addEventListener('hashchange', route);
 
   /* 打开就拉一次远端：手机上打开也能接上电脑看到的地方（30 分钟内不重复拉）。
-     推送放在切后台 / 关页时，避免边看边写把 KV 写爆。 */
+     推送分两条路：切后台 / 关页时用 keepalive 发（体积小才发），
+     外加可见时每 5 分钟补推一次 —— 大书架的 keepalive 会超限，靠这条兜住。 */
   if (Date.now() - (Number(load(LS.syncAt, 0)) || 0) > SYNC_PULL_EVERY) {
     syncNow('pull').then((r) => {
       if (r && r.ok && r.merged) toast(`已同步 ${r.merged} 条阅读记录`);
     }).catch(() => {});
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') pushSync();
+    if (document.visibilityState === 'hidden') pushSync(true);
   });
-  window.addEventListener('pagehide', pushSync);
+  window.addEventListener('pagehide', () => pushSync(true));
+  setInterval(() => {
+    if (document.visibilityState === 'visible') pushSync(false);
+  }, SYNC_PUSH_EVERY);
 
   migrateLocalKeys();
   // 历史遗留的超量已读记录，开页面时顺手收一次

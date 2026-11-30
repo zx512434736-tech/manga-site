@@ -1278,6 +1278,70 @@ function cleanSyncDoc(body) {
   return doc;
 }
 
+/** 合并两份同步文档：书架按「源:ID」并集（同一条取 addedAt 新的、字段互补）、
+ *  阅读进度按 ts 取新、墓碑按 ts 取大。
+ *  客户端也有一份同样规则的 mergeRemote；这里再执行一遍，是因为「推」是并发写：
+ *  手机上那份还停在 9 点的书架，如果在 PC 加完书之后才推上来，直接覆盖就会把新书顶掉。 */
+function mergeSyncDocs(a, b) {
+  const gone = {};
+  for (const doc of [a, b]) {
+    for (const [k, ts] of Object.entries((doc && doc.gone) || {})) {
+      gone[k] = Math.max(gone[k] || 0, Number(ts) || 0);
+    }
+  }
+
+  const byKey = new Map();
+  for (const doc of [a, b]) {
+    for (const bk of (doc && doc.shelf) || []) {
+      const k = (bk.src || DEFAULT_SRC) + ':' + bk.id;
+      const cur = byKey.get(k);
+      if (!cur) { byKey.set(k, bk); continue; }
+      const newer = (bk.addedAt || 0) >= (cur.addedAt || 0) ? bk : cur;
+      const older = newer === bk ? cur : bk;
+      byKey.set(k, { ...older, ...newer });
+    }
+  }
+  // 墓碑晚于这本书的添加时间 → 确实在某台设备上删过，别复活
+  for (const [k, ts] of Object.entries(gone)) {
+    const cur = byKey.get(k);
+    if (cur && ts > (cur.addedAt || 0)) byKey.delete(k);
+  }
+
+  const hist = {};
+  for (const doc of [a, b]) {
+    for (const [k, h] of Object.entries((doc && doc.hist) || {})) {
+      const cur = hist[k];
+      if (!cur || (h.ts || 0) > (cur.ts || 0)) hist[k] = h;
+    }
+  }
+
+  // 超过上限时按时间倒序，保证 cleanSyncDoc 截断的是「最老的」而不是「刚加进来的」
+  const shelf = [...byKey.values()];
+  if (shelf.length > SYNC_MAX_BOOKS) shelf.sort((x, y) => (y.addedAt || 0) - (x.addedAt || 0));
+  const keys = Object.keys(hist);
+  if (keys.length > SYNC_MAX_HIST) {
+    const sorted = keys.sort((x, y) => ((hist[y] || {}).ts || 0) - ((hist[x] || {}).ts || 0));
+    const trimmed = {};
+    for (const k of sorted) trimmed[k] = hist[k];
+    return { shelf, hist: trimmed, gone };
+  }
+
+  return { shelf, hist, gone };
+}
+
+/** 落库前比较：内容没变就不写 KV。免费额度只有 1000 写/天，
+ *  每 5 分钟一次的空推送不该消耗配额。书架顺序、hist/gone 的键序都先归一。 */
+function syncDocEqual(a, b) {
+  const canon = (d) => {
+    const keyOf = (bk) => (bk.src || DEFAULT_SRC) + ':' + bk.id;
+    const shelf = ((d && d.shelf) || []).slice().sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : keyOf(x) > keyOf(y) ? 1 : 0));
+    const hist = Object.keys((d && d.hist) || {}).sort().map((k) => [k, d.hist[k]]);
+    const gone = Object.keys((d && d.gone) || {}).sort().map((k) => [k, d.gone[k]]);
+    return JSON.stringify({ shelf, hist, gone });
+  };
+  return canon(a) === canon(b);
+}
+
 /* ---------- 全站最近更新榜 ----------
  * 取各源自己的「最近更新」列表页，不需要书架、也不看用户收藏。
  * 每个源一次列表页抓取 → 边缘缓存 10 分钟（列表页变化以分钟计，10 分钟够新）。
@@ -1714,7 +1778,7 @@ export default {
         if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
         const raw = await request.text();
-        if (raw.length > SYNC_MAX_BYTES) {
+        if (new TextEncoder().encode(raw).length > SYNC_MAX_BYTES) {
           return json({ error: 'too_large', hint: '同步数据超过 256KB，先清理一下书架' }, 413);
         }
         let body = null;
@@ -1724,9 +1788,29 @@ export default {
           return json({ error: 'bad_json' }, 400);
         }
 
-        const doc = cleanSyncDoc(body);
-        await env.FEED.put(key, JSON.stringify(doc));
-        return json({ ok: true, at: doc.at, books: doc.shelf.length, hist: Object.keys(doc.hist).length });
+        // 先读旧文档：读不到就宁可不写，也不能拿一份可能过期的本地书架去覆盖云端
+        let prev = null;
+        try {
+          prev = await env.FEED.get(key, 'json');
+        } catch {
+          return json({ error: 'sync_unavailable', hint: '这次没读到云端书架，为避免覆盖，本次没有写入。稍后再试。' }, 503);
+        }
+
+        // POST 是「合并提交」而不是整份覆盖：两台设备一前一后关页都不会丢书
+        const incoming = cleanSyncDoc(body);
+        const doc = cleanSyncDoc(mergeSyncDocs(prev, incoming));
+        const changed = !prev || !syncDocEqual(prev, doc);
+        if (changed) await env.FEED.put(key, JSON.stringify(doc));
+
+        return json({
+          ok: true,
+          written: changed,
+          at: (prev && prev.at) || doc.at,
+          books: doc.shelf.length,
+          hist: Object.keys(doc.hist).length,
+          // 把合并后的结果带回去，客户端就地并进本地 —— 「推」顺带完成一次「拉」
+          doc: { at: doc.at, shelf: doc.shelf, hist: doc.hist, gone: doc.gone },
+        });
       }
 
       const src = pickSource(url);
@@ -1986,8 +2070,8 @@ export default {
             '/api/recent',
             '/api/recent?src=msd',
             '/api/sources',
-            '/api/sync （GET 拉 / POST 推：书架 + 阅读进度）',
-            '/api/chapter?id=&src=&comic=&alt=&series=',
+            '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',
+            '/api/chapter?id=&src=&comic=&alt=',
             '/img?u=',
           ],
         },
