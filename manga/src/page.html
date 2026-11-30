@@ -2250,14 +2250,12 @@
       if (d) im.style.aspectRatio = d[0] + ' / ' + d[1];
 
       im.addEventListener('load', () => {
-        if (!d) {
-          const v = [im.naturalWidth, im.naturalHeight];
-          if (dims) dims.set(src, v);
-          if (dimsMap) dimsMap.set(src, v);
-          idbPut(src, v);
-        }
-        invalidateTops(); // 这张图撑开后，下面所有页的位置都变了
-        reapply();
+        if (d) return; // 比例一开始就知道 → 盒子高度没变，位置表不用作废
+        const v = [im.naturalWidth, im.naturalHeight];
+        if (dims) dims.set(src, v);
+        if (dimsMap) dimsMap.set(src, v);
+        idbPut(src, v);
+        onLayoutChange(); // 这张图撑开了，下面所有页的位置都变了
       });
       im.addEventListener('error', () => {
         if (im.dataset.retry) { wrap.classList.add('err'); return; }
@@ -2353,6 +2351,19 @@
       const max = document.documentElement.scrollHeight - window.innerHeight;
       if (max > 0) window.scrollTo(0, Math.round(target * max));
     };
+
+    /** 图片撑开导致布局变化：位置表立刻作废（保证这一帧算出的页码是对的），
+     *  但「滚回阅读进度」合并到下一帧 —— 179 页的章节里图片是一张张到的，
+     *  原来每张都滚一次，一帧能重算好几遍位置表（每次 179 个 getBoundingClientRect）。 */
+    let layoutFrame = 0;
+    function onLayoutChange() {
+      invalidateTops();
+      if (layoutFrame) return;
+      layoutFrame = requestAnimationFrame(() => {
+        layoutFrame = 0;
+        reapply();
+      });
+    }
 
     let lastPersist = 0;
     // 滚动回调每帧最多跑一次：一次滚动事件里同时读 scrollHeight、改样式、算页码，
@@ -2607,6 +2618,7 @@
       persist();
       prefetchTimers.forEach(clearTimeout);
       clearTimeout(uiTimer);
+      if (layoutFrame) cancelAnimationFrame(layoutFrame);
       document.body.classList.remove('ui-hidden', 'rw-narrow', 'rw-normal', 'rw-wide',
         'rbg-dark', 'rbg-black', 'rbg-paper');
       const themeMeta = document.querySelector('meta[name="theme-color"]');
