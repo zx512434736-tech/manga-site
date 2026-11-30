@@ -20,7 +20,7 @@ crons = ["*/10 * * * *"]
 #   SITE_TOKEN   —— 站点访问令牌（你自己定）
 #   AES_KEY_HEX  —— 源站图片清单的解密密钥
 [vars]
-SOURCE_HOST = "manshiduo.org"
+# 源站图床没命中任何 SOURCES.imgHosts 时的兜底 Referer
 IMG_REFERER = "https://manshiduo.org/"
 # 源站图片 CDN 白名单（代码里 SOURCES 的 imgHosts 也会自动并入）
 ALLOWED_IMG_HOSTS = "baipiaoguai.org,ecombdimg.com"

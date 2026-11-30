@@ -377,6 +377,8 @@
   const APP = document.getElementById('app');
   const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', gone: 'mk.gone', syncAt: 'mk.syncAt', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
   const comicCache = new Map();
+  // 刚核对出有新话的书：下次打开目录要绕过边缘缓存，否则角标显示 +2、目录还是 10 分钟前的旧话数
+  const staleComic = new Set();
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
   const prefetchPending = new Map();
@@ -560,7 +562,12 @@
 
   /** 把远端文档并进本地；返回合并进来的阅读记录条数 */
   function mergeRemote(remote) {
-    const gone = { ...goneMap(), ...((remote && remote.gone) || {}) };
+    // 墓碑按时间取大：远端可能来自一台「删得更早」的设备，直接 {...local, ...remote}
+    // 会让时间戳倒退，等于把已经删掉的书又悄悄恢复成未删除状态。
+    const gone = { ...goneMap() };
+    for (const [k, ts] of Object.entries((remote && remote.gone) || {})) {
+      gone[k] = Math.max(Number(gone[k]) || 0, Number(ts) || 0);
+    }
 
     const byKey = new Map();
     for (const b of shelf()) byKey.set(itemKey(b.src || 'msd', b.id), b);
@@ -638,10 +645,12 @@
     return Math.floor(h / 24) + ' 天前';
   };
 
+  /** fresh=true 会连服务端那层 10 分钟边缘缓存一起跳过（?fresh=1），
+   *  用于「刚查到有新话」这种必须看到最新目录的场景。平时别带，否则每次进目录都要等源站。 */
   async function getComic(id, src, fresh) {
     const ck = src + ':' + id;
     if (!fresh && comicCache.has(ck)) return comicCache.get(ck);
-    const data = await api('/api/comic?id=' + encodeURIComponent(id) + '&src=' + src);
+    const data = await api('/api/comic?id=' + encodeURIComponent(id) + '&src=' + src + (fresh ? '&fresh=1' : ''));
     comicCache.set(ck, data);
     return data;
   }
@@ -657,7 +666,6 @@
     cover: c.cover || '',
     latest: c.latest || '',
     series: c.series || '',
-    truncated: !!c.truncated,
     total: c.total || (c.chapters ? c.chapters.length : 0),
     chapters: c.chapters || [],
   });
@@ -995,8 +1003,11 @@
       for (const it of items) {
         const u = upd[(it.src || 'msd') + ':' + it.id];
         if (!u || u.dead) continue;
+        // 话数/最新话号变了，说明目录确实动了：标记一次「下次进目录绕缓存」
+        const changed = (u.total && u.total !== it.total) || (u.maxNo && u.maxNo !== it.maxNo);
         if (u.total && u.total !== it.total) { it.total = u.total; dirty = true; }
         if (u.maxNo && u.maxNo !== it.maxNo) { it.maxNo = u.maxNo; dirty = true; }
+        if (changed) staleComic.add(itemKey(it.src, it.id));
       }
       if (dirty) save(LS.comics, items);
       paintBadges();
@@ -1027,6 +1038,7 @@
     source_down: '源站自己的问题，等它恢复。',
     source_unreachable: '连不上，可能是源站宕机了。',
     source_changed: '源站改版了，需要更新解析规则——跟我说一声，我去改。',
+    source_failed: '源站返回了预期外的状态码，多半是它在拦本站或临时故障，换源或稍后再试。',
     dead_link: '这一部在源站已经没了（下架或换了地址）。',
     bad_src: '这个源不存在——多半是地址里的 src 参数写错了。',
     no_images: '这一话的图片清单是空的，源站数据问题。',
@@ -1041,6 +1053,7 @@
     source_down: '源站出故障',
     source_unreachable: '连不上',
     source_changed: '页面结构变了',
+    source_failed: '上游异常',
     recent_empty: '暂时取不到',
     recent_failed: '暂时取不到',
   };
@@ -1361,12 +1374,6 @@
       v = (v || '').trim();
       if (!v) return;
 
-      // 已经移除的源，给出明确答复，别让用户以为是搜索坏了
-      if (/rumanhua2\.com/i.test(v)) {
-        toast('如漫画源已移除（它的章节列表是源站自己乱的）');
-        return;
-      }
-
       // 看起来是漫画地址 → 按域名判断是哪个源，直接进书架
       const target = parseTarget(v);
       if (target) {
@@ -1481,7 +1488,9 @@
     btn.disabled = true;
     btn.textContent = '打开中…';
     try {
-      const c = normalize(await getComic(id, src));
+      // 「最新话」是用户明确要最新：一律绕缓存（否则边缘缓存里的旧目录会少最后一话）
+      staleComic.delete(itemKey(src, id));
+      const c = normalize(await getComic(id, src, true));
       const chs = c.chapters || [];
       if (!chs.length) throw new Error('没解析到章节');
       location.hash = '#/r/' + src + '/' + id + '/' + chs[chs.length - 1].id;
@@ -1607,13 +1616,9 @@
     const s = String(v).trim();
     let m = s.match(/manshiduo\.[a-z]+\/comic\/([A-Za-z0-9]+)/i);
     if (m) return { src: 'msd', id: m[1] };
-    // 这几个源都必须先按域名认，否则会被下面 /comic/ 的通用规则误判成漫士多
-    m = s.match(/tuku\.cc\/manga-(\d+)/i);
-    if (m) return { src: 'tuku', id: m[1] };
+    // 漫画1234 / 异次元必须先按域名认，否则会被下面 /comic/ 的通用规则误判成漫士多
     m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
     if (m) return { src: 'wmh1234', id: m[1] };
-    m = s.match(/mangabz\.com\/(\d+bz)\//i);
-    if (m) return { src: 'mangabz', id: m[1] };
     // 异次元的漫画 id 是纯数字
     m = s.match(/ycymh\.[a-z]+\/comic\/(\d+)/i);
     if (m) return { src: 'ycymh', id: m[1] };
@@ -1645,7 +1650,8 @@
     else APP.innerHTML = '<div class="rloading">载入目录…</div>';
 
     try {
-      const data = await getComic(id, src, true);
+      // 刚核对到新话的书走一次强制刷新（跳过 10 分钟边缘缓存），其余走缓存
+      const data = await getComic(id, src, staleComic.delete(itemKey(src, id)));
       document.title = (data.title || '目录') + ' · 漫栈';
       renderComic(normalize(data));
       if (shelf().some((c) => (c.src || 'msd') === src && (String(c.id) === String(id) || sameBook(c, { src, title: data.title, author: data.author })))) putOnShelf(data, src);
@@ -1717,7 +1723,7 @@
           </div>
         </div>
         <div class="chsec">
-          <h2 class="sec">章节（${chs.length}${comic.truncated ? '，只列最新 200' : ''}）</h2>
+          <h2 class="sec">章节（${chs.length}）</h2>
           <div class="seg mini" id="sortSeg">
             <button data-o="asc" class="${order === 'asc' ? 'on' : ''}">正序</button>
             <button data-o="desc" class="${order === 'desc' ? 'on' : ''}">倒序</button>
@@ -1738,8 +1744,10 @@
       const list = shelf();
       const mine = list.find((x) => (x.src || 'msd') === cs && (String(x.id) === String(comic.id) || sameBook(x, comic)));
       if (mine) {
-        // 只取消收藏，阅读进度（继续阅读/已读标记）保留
+        // 只取消收藏，阅读进度（继续阅读/已读标记）保留；
+        // 但必须记墓碑，否则另一台设备一推送，这本书会被书架并集重新加回来
         save(LS.comics, list.filter((x) => x !== mine));
+        markGone(itemKey(mine.src || 'msd', mine.id));
         toast('已取消收藏（阅读进度保留）');
       } else {
         putOnShelf({
@@ -1929,6 +1937,8 @@
     if (i >= 0) list[i] = item;
     else list.unshift(item);
     save(LS.comics, list);
+    // 换源后旧条目从书架消失：同样要记墓碑，否则另一台设备同步时会把旧源那条当「本地独有」加回来
+    if (oldKey !== newKey) markGone(oldKey);
 
     // 更新检查的缓存跟着条目走，旧源的摘要作废
     const upd = updMap();

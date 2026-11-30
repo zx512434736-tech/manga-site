@@ -674,6 +674,7 @@ const SEVERITY = {
   source_unreachable: 4,
   source_throttled: 3,
   source_changed: 2,
+  source_failed: 2, // 403/429/5xx 以外的状态码：源站的真实故障，别当成 unknown 吞掉
   ok: 0,
   unknown: -1,
 };
@@ -684,15 +685,10 @@ const healthKey = (src, op) =>
 async function markHealth(src, op, state, detail) {
   try {
     const key = healthKey(src, op);
-    // 故障态有粘性：只有真正抓到内容（ok 且带内容）才洗白。
-    // 否则源站一直 403、中间夹一条 404，状态就会被误判成正常。
-    if (state === 'ok') {
-      const hit = await caches.default.match(key);
-      if (hit) {
-        const prev = await hit.json();
-        if (prev.state && prev.state !== 'ok' && prev.state !== 'unknown') return;
-      }
-    }
+    // 只在「确实从源站拿到内容」或「确实失败」时写一条。
+    // 404（作品下架）由调用方跳过，不在这里记：它不是故障，也不是「源站能用」的证据。
+    // 以前这里有一层「ok 不覆盖故障」的粘性逻辑，结果是成功永远洗不掉失败，
+    // 只能等 300 秒 TTL 自然过期 —— 源站恢复了还在报错。
     await caches.default.put(
       key,
       new Response(JSON.stringify({ state, detail: detail || '', ts: Date.now() }), {
@@ -1756,8 +1752,7 @@ export default {
 
         const res = await fetchSourceSafe(src, comicPath(src, id));
         if (res.status === 404) {
-          // 站点是活的，只是没有这一部；不要记成故障
-          await markHealth(src, 'comic', 'ok', '');
+          // 站点是活的，只是没有这一部；不写健康度（既不是故障，也不是「源站能用」的证据）
           return json(
             {
               error: 'dead_link',
@@ -1858,8 +1853,7 @@ export default {
         // 漫画1234 的章节地址是 /comic/<漫画id>/<章节id>.html，需要前端把 comic 带过来
         const res = await fetchSourceSafe(src, chapterPath(src, id, comicId));
         if (res.status === 404) {
-          // 站点活着，只是这一话没了；不要记成源故障
-          await markHealth(src, 'chapter', 'ok', '');
+          // 站点活着，只是这一话没了；同样不写健康度
           return json(
             {
               error: 'dead_link',
