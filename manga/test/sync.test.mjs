@@ -1,0 +1,142 @@
+// 同步文档的清洗 / 合并 / 比较。
+// 这是唯一会写坏云端数据的地方，所以并集、墓碑、去重三条规则各有断言。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeSyncTools } from '../src/sync.js';
+
+const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
+  isKnownSrc: (s) => s === 'msd' || s === 'ycymh',
+  defaultSrc: 'msd',
+});
+
+const book = (id, addedAt, extra) => ({
+  id: String(id), src: 'msd', title: '书' + id, author: '', cover: '',
+  total: 100, addedAt, ...(extra || {}),
+});
+const clean = (doc) => ({ ...cleanSyncDoc(doc), at: 0 });
+const keys = (doc) => doc.shelf.map((b) => b.src + ':' + b.id).sort();
+
+test('cleanSyncDoc：丢弃未知源与非法 id', () => {
+  const doc = cleanSyncDoc({
+    shelf: [{ id: 'ok1', src: 'msd' }, { id: 'x', src: 'nope' }, { id: '!!', src: 'msd' }],
+    hist: {},
+    gone: {},
+  });
+  assert.deepEqual(keys(doc), ['msd:ok1']);
+});
+
+test('cleanSyncDoc：缺少 src 时按默认源', () => {
+  const doc = cleanSyncDoc({ shelf: [{ id: 'ok1' }], hist: {}, gone: {} });
+  assert.equal(doc.shelf[0].src, 'msd');
+});
+
+test('cleanSyncDoc：超长字段被截断、ratio 夹在 0~1', () => {
+  const doc = cleanSyncDoc({
+    shelf: [book('a1', 1, { title: 'T'.repeat(500), author: 'A'.repeat(300) })],
+    hist: { 'msd:a1': { chapterId: 'c', ts: 1, ratio: 9 } },
+    gone: {},
+  });
+  assert.equal(doc.shelf[0].title.length, 200);
+  assert.equal(doc.shelf[0].author.length, 120);
+  assert.equal(doc.hist['msd:a1'].ratio, 1);
+});
+
+test('cleanSyncDoc：书架 300 / 进度 2000 / 墓碑 500 上限', () => {
+  const doc = cleanSyncDoc({
+    shelf: Array.from({ length: 400 }, (_, i) => book('b' + i, i)),
+    hist: Object.fromEntries(Array.from({ length: 2100 }, (_, i) => ['msd:h' + i, { chapterId: 'c', ts: i }])),
+    gone: Object.fromEntries(Array.from({ length: 600 }, (_, i) => ['msd:g' + i, i])),
+  });
+  assert.equal(doc.shelf.length, 300);
+  assert.equal(Object.keys(doc.hist).length, 2000);
+  assert.equal(Object.keys(doc.gone).length, 500);
+});
+
+test('mergeSyncDocs：两台设备各自新增的书都保留（交换律）', () => {
+  const pc = clean({ shelf: [book('a1', 100), book('pc1', 500)], hist: {}, gone: {} });
+  const phone = clean({ shelf: [book('a1', 100), book('ph1', 600)], hist: {}, gone: {} });
+  const m1 = clean(mergeSyncDocs(pc, phone));
+  const m2 = clean(mergeSyncDocs(phone, pc));
+  assert.deepEqual(keys(m1), ['msd:a1', 'msd:pc1', 'msd:ph1']);
+  assert.deepEqual(keys(m2), keys(m1));
+});
+
+test('mergeSyncDocs：旧书架推上来不会顶掉云端的新书', () => {
+  const cloud = clean({ shelf: [book('a1', 100), book('pc1', 500)], hist: {}, gone: {} });
+  const stale = clean({ shelf: [book('a1', 100)], hist: {}, gone: {} });
+  assert.ok(keys(clean(mergeSyncDocs(cloud, stale))).includes('msd:pc1'));
+});
+
+test('mergeSyncDocs：墓碑挡住旧书架复活', () => {
+  const cloud = clean({ shelf: [book('a1', 100)], hist: {}, gone: { 'msd:a1': 200 } });
+  const stale = clean({ shelf: [book('a1', 100), book('b1', 300)], hist: {}, gone: {} });
+  const m = clean(mergeSyncDocs(cloud, stale));
+  assert.ok(!keys(m).includes('msd:a1'));
+  assert.ok(keys(m).includes('msd:b1'));
+});
+
+test('mergeSyncDocs：删除后重新收藏（加入时间晚于墓碑）保留', () => {
+  const cloud = clean({ shelf: [book('a1', 400)], hist: {}, gone: { 'msd:a1': 200 } });
+  assert.ok(keys(clean(mergeSyncDocs(cloud, null))).includes('msd:a1'));
+});
+
+test('mergeSyncDocs：同一本书取 addedAt 新的那条', () => {
+  const older = clean({ shelf: [book('a1', 100, { total: 50, title: '旧' })], hist: {}, gone: {} });
+  const newer = clean({ shelf: [book('a1', 200, { total: 80, title: '新' })], hist: {}, gone: {} });
+  const m = clean(mergeSyncDocs(older, newer));
+  assert.equal(m.shelf[0].total, 80);
+  assert.equal(m.shelf[0].title, '新');
+  // 反向合并也一样
+  assert.equal(clean(mergeSyncDocs(newer, older)).shelf[0].title, '新');
+});
+
+test('mergeSyncDocs：阅读进度取 ts 新的', () => {
+  const a = clean({ shelf: [], hist: { 'msd:a1': { chapterId: 'c1', ts: 10 } }, gone: {} });
+  const b = clean({ shelf: [], hist: { 'msd:a1': { chapterId: 'c9', ts: 90 } }, gone: {} });
+  assert.equal(mergeSyncDocs(a, b).hist['msd:a1'].chapterId, 'c9');
+  assert.equal(mergeSyncDocs(b, a).hist['msd:a1'].chapterId, 'c9');
+});
+
+test('mergeSyncDocs：墓碑时间取大', () => {
+  const a = clean({ shelf: [], hist: {}, gone: { 'msd:x1': 500 } });
+  const b = clean({ shelf: [], hist: {}, gone: { 'msd:x1': 100 } });
+  assert.equal(mergeSyncDocs(a, b).gone['msd:x1'], 500);
+  assert.equal(mergeSyncDocs(b, a).gone['msd:x1'], 500);
+});
+
+test('mergeSyncDocs：自身合并幂等', () => {
+  const doc = clean({
+    shelf: [book('a1', 100), book('b1', 200)],
+    hist: { 'msd:a1': { chapterId: 'c1', ts: 5 } },
+    gone: { 'msd:x1': 9 },
+  });
+  assert.ok(syncDocEqual(doc, mergeSyncDocs(doc, doc)));
+});
+
+test('mergeSyncDocs：满 300 部时保留刚加进来的新书', () => {
+  const cloud = clean({ shelf: Array.from({ length: 300 }, (_, i) => book('old' + i, 1000 + i)), hist: {}, gone: {} });
+  const phone = clean({ shelf: [1, 2, 3, 4, 5].map((i) => book('new' + i, 9000 + i)), hist: {}, gone: {} });
+  const m = clean(mergeSyncDocs(cloud, phone));
+  assert.equal(m.shelf.length, 300);
+  assert.equal(m.shelf.filter((b) => b.id.startsWith('new')).length, 5);
+});
+
+test('syncDocEqual：书架/进度顺序不同不算变化', () => {
+  const d1 = clean({
+    shelf: [book('a1', 1), book('b1', 2)],
+    hist: { 'msd:a1': { chapterId: 'c1', ts: 1 }, 'msd:b1': { chapterId: 'c2', ts: 2 } },
+    gone: { 'msd:x1': 1 },
+  });
+  const d2 = clean({
+    shelf: [book('b1', 2), book('a1', 1)],
+    hist: { 'msd:b1': { chapterId: 'c2', ts: 2 }, 'msd:a1': { chapterId: 'c1', ts: 1 } },
+    gone: { 'msd:x1': 1 },
+  });
+  assert.ok(syncDocEqual(d1, d2));
+});
+
+test('syncDocEqual：字段真的变了才算变化', () => {
+  const d1 = clean({ shelf: [book('a1', 1), book('b1', 2)], hist: {}, gone: {} });
+  const d2 = clean({ shelf: [book('a1', 1), book('b1', 2, { total: 999 })], hist: {}, gone: {} });
+  assert.ok(!syncDocEqual(d1, d2));
+});

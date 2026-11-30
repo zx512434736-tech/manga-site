@@ -15,15 +15,20 @@
 manga/                     ← 实际部署的 Worker 项目
   src/index.js             Worker 后端：鉴权、源请求、解析、图片代理、Cron
   src/rules.js             解析规则表（源站改版只改这里）
+  src/chapters.js          章号解析 / 目录清洗（纯函数，三个源共用）
+  src/sync.js              书架同步文档的清洗 / 合并 / 比较（纯函数）
   src/ua.js                请求源站用的 UA（index / rules 共用）
   src/page.html            单文件前端（内联 CSS/JS，hash 路由，PWA）
   src/sw.txt               Service Worker（壳缓存 + 接口 SWR）
+  test/                    node:test 单测（npm test）
   tools/check.mjs          语法 + 规则自检（npm run check）
   tools/check-rules.mjs    用真实页面快照跑解析规则
   tools/fixtures/          源站页面快照 + 更新方法（见该目录 README）
   relay/relay.py           自建搜索中转（绕开 CF 出口被源站封禁，可选）
   wrangler.toml            Worker 配置（KV、Cron、白名单）
   .dev.vars.example        本地开发的环境变量样例（真实 .dev.vars 不入库）
+
+.github/workflows/check.yml  push / PR 自动跑 check + 单测（纯离线）
 
 design/                    早期 UI 方向稿（ui-directions.html 是源文件）
 scripts/probe-2026-11-25/  一次性的源站体检脚本与产物，仅作历史记录
@@ -45,6 +50,7 @@ npx wrangler dev --port 8799
 cd manga
 npm run check     # 语法 + 规则冒烟
 npm run rules     # 用 fixtures 跑真实解析
+npm test          # 章号解析 / 目录清洗 / 同步合并的单测
 ```
 
 ## 部署

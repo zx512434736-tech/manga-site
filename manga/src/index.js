@@ -25,6 +25,7 @@ import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
 // UA 放在共享模块里：rules.js 的 searchInit 也要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer } from './chapters.js';
+import { makeSyncTools } from './sync.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -122,6 +123,12 @@ const SOURCES = {
 };
 
 const DEFAULT_SRC = 'msd';
+
+// 同步文档的清洗/合并规则放在 sync.js，这里把「认识的源」注入进去
+const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
+  isKnownSrc: (s) => !!SOURCES[s],
+  defaultSrc: DEFAULT_SRC,
+});
 
 /* ---------- 站点解析规则 ----------
  * 加一个新源 = SOURCES 里填元数据 + 这里填一份规则，**不用再写解析函数**。
@@ -997,129 +1004,13 @@ async function comicSummary(src, id, ctx) {
  * 注意：换 SITE_TOKEN 等于换了一个空分区（旧数据还在 KV 里，只是不再被读到）。
  */
 const SYNC_MAX_BYTES = 256 * 1024;
-const SYNC_MAX_BOOKS = 300;
-const SYNC_MAX_HIST = 2000;
-const SYNC_MAX_GONE = 500;
-const SYNC_KEY_RE = /^[A-Za-z0-9_:-]{3,60}$/;
 
+/** KV 分区键由 SITE_TOKEN 派生；清洗/合并规则在 sync.js */
 async function syncStoreKey(env) {
   if (!env.SITE_TOKEN) return null;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sync|' + env.SITE_TOKEN));
   const hash = [...new Uint8Array(buf)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
   return `sync:v1:${hash}`;
-}
-
-/** 只收认识的字段、限制长度和条数：KV 里的东西不能由客户端随便塞 */
-function cleanSyncDoc(body) {
-  const doc = { at: Date.now(), shelf: [], hist: {}, gone: {} };
-
-  for (const b of (Array.isArray(body && body.shelf) ? body.shelf : []).slice(0, SYNC_MAX_BOOKS)) {
-    if (!b || typeof b.id !== 'string' || !/^[A-Za-z0-9_-]{2,40}$/.test(b.id)) continue;
-    const src = String(b.src || DEFAULT_SRC).toLowerCase();
-    if (!SOURCES[src]) continue;
-    doc.shelf.push({
-      id: b.id,
-      src,
-      title: String(b.title || '').slice(0, 200),
-      author: String(b.author || '').slice(0, 120),
-      cover: String(b.cover || '').slice(0, 600),
-      total: Number(b.total) || 0,
-      maxNo: Number(b.maxNo) || 0,
-      series: String(b.series || '').slice(0, 120),
-      readable: b.readable !== false,
-      addedAt: Number(b.addedAt) || 0,
-    });
-  }
-
-  const histIn = (body && body.hist) || {};
-  for (const k of Object.keys(histIn).slice(0, SYNC_MAX_HIST)) {
-    const h = histIn[k];
-    if (!h || typeof h !== 'object' || !SYNC_KEY_RE.test(k)) continue;
-    doc.hist[k] = {
-      chapterId: String(h.chapterId || '').slice(0, 40),
-      chapterName: String(h.chapterName || '').slice(0, 160),
-      no: Number(h.no) || 0,
-      comicTitle: String(h.comicTitle || '').slice(0, 200),
-      comicId: String(h.comicId || '').slice(0, 40),
-      src: String(h.src || '').slice(0, 20),
-      index: Number(h.index) || 0,
-      total: Number(h.total) || 0,
-      ratio: Math.min(1, Math.max(0, Number(h.ratio) || 0)),
-      ts: Number(h.ts) || 0,
-    };
-  }
-
-  // 删除墓碑：没有它的话，「PC 上删掉的书」会被手机的旧书架原样复活
-  const goneIn = (body && body.gone) || {};
-  for (const k of Object.keys(goneIn).slice(0, SYNC_MAX_GONE)) {
-    if (SYNC_KEY_RE.test(k)) doc.gone[k] = Number(goneIn[k]) || 0;
-  }
-
-  return doc;
-}
-
-/** 合并两份同步文档：书架按「源:ID」并集（同一条取 addedAt 新的、字段互补）、
- *  阅读进度按 ts 取新、墓碑按 ts 取大。
- *  客户端也有一份同样规则的 mergeRemote；这里再执行一遍，是因为「推」是并发写：
- *  手机上那份还停在 9 点的书架，如果在 PC 加完书之后才推上来，直接覆盖就会把新书顶掉。 */
-function mergeSyncDocs(a, b) {
-  const gone = {};
-  for (const doc of [a, b]) {
-    for (const [k, ts] of Object.entries((doc && doc.gone) || {})) {
-      gone[k] = Math.max(gone[k] || 0, Number(ts) || 0);
-    }
-  }
-
-  const byKey = new Map();
-  for (const doc of [a, b]) {
-    for (const bk of (doc && doc.shelf) || []) {
-      const k = (bk.src || DEFAULT_SRC) + ':' + bk.id;
-      const cur = byKey.get(k);
-      if (!cur) { byKey.set(k, bk); continue; }
-      const newer = (bk.addedAt || 0) >= (cur.addedAt || 0) ? bk : cur;
-      const older = newer === bk ? cur : bk;
-      byKey.set(k, { ...older, ...newer });
-    }
-  }
-  // 墓碑晚于这本书的添加时间 → 确实在某台设备上删过，别复活
-  for (const [k, ts] of Object.entries(gone)) {
-    const cur = byKey.get(k);
-    if (cur && ts > (cur.addedAt || 0)) byKey.delete(k);
-  }
-
-  const hist = {};
-  for (const doc of [a, b]) {
-    for (const [k, h] of Object.entries((doc && doc.hist) || {})) {
-      const cur = hist[k];
-      if (!cur || (h.ts || 0) > (cur.ts || 0)) hist[k] = h;
-    }
-  }
-
-  // 超过上限时按时间倒序，保证 cleanSyncDoc 截断的是「最老的」而不是「刚加进来的」
-  const shelf = [...byKey.values()];
-  if (shelf.length > SYNC_MAX_BOOKS) shelf.sort((x, y) => (y.addedAt || 0) - (x.addedAt || 0));
-  const keys = Object.keys(hist);
-  if (keys.length > SYNC_MAX_HIST) {
-    const sorted = keys.sort((x, y) => ((hist[y] || {}).ts || 0) - ((hist[x] || {}).ts || 0));
-    const trimmed = {};
-    for (const k of sorted) trimmed[k] = hist[k];
-    return { shelf, hist: trimmed, gone };
-  }
-
-  return { shelf, hist, gone };
-}
-
-/** 落库前比较：内容没变就不写 KV。免费额度只有 1000 写/天，
- *  每 5 分钟一次的空推送不该消耗配额。书架顺序、hist/gone 的键序都先归一。 */
-function syncDocEqual(a, b) {
-  const canon = (d) => {
-    const keyOf = (bk) => (bk.src || DEFAULT_SRC) + ':' + bk.id;
-    const shelf = ((d && d.shelf) || []).slice().sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : keyOf(x) > keyOf(y) ? 1 : 0));
-    const hist = Object.keys((d && d.hist) || {}).sort().map((k) => [k, d.hist[k]]);
-    const gone = Object.keys((d && d.gone) || {}).sort().map((k) => [k, d.gone[k]]);
-    return JSON.stringify({ shelf, hist, gone });
-  };
-  return canon(a) === canon(b);
 }
 
 /* ---------- 全站最近更新榜 ----------
