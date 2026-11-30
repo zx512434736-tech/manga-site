@@ -94,8 +94,12 @@
     transition:transform .22s var(--ease),border-color .2s,box-shadow .22s}
   .card:hover{border-color:rgba(94,234,212,.45);transform:translateY(-4px);
     box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 0 1px rgba(94,234,212,.15)}
-  .cover{aspect-ratio:3/4;background:var(--panel2) center/cover no-repeat;display:flex;align-items:center;
+  .cover{position:relative;overflow:hidden;aspect-ratio:3/4;
+    background:var(--panel2) center/cover no-repeat;display:flex;align-items:center;
     justify-content:center;color:var(--dim);font-size:12px}
+  /* 封面统一用 <img loading=lazy>：background-image 不参与懒加载，书架有 300 部时等于一次拉 300 张图 */
+  .cover img,.ccover img,.hero-cover img{position:absolute;inset:0;width:100%;height:100%;
+    object-fit:cover;display:block}
   .cover.ph{font-size:34px;font-weight:700;color:rgba(242,246,255,.92);
     background:linear-gradient(140deg,rgba(94,234,212,.22),rgba(167,139,250,.2) 55%,rgba(255,92,173,.14));
     text-shadow:0 0 24px rgba(94,234,212,.35)}
@@ -133,7 +137,8 @@
   .topnav a:hover{color:var(--acc)}
   .topnav b{color:var(--txt);font-weight:600}
   .chead{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
-  .ccover{width:130px;aspect-ratio:3/4;border-radius:16px;background:var(--panel2) center/cover no-repeat;
+  .ccover{position:relative;overflow:hidden;width:130px;aspect-ratio:3/4;border-radius:16px;
+    background:var(--panel2) center/cover no-repeat;
     flex:none;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 40px rgba(0,0,0,.5)}
   .ccover.ph{display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700;
     color:rgba(242,246,255,.92);
@@ -406,8 +411,19 @@
 
   /* ---------------- 工具 ---------------- */
 
+  // shelf() 的结果快照：一次渲染里它会被调用十几二十次，每次都 JSON.parse + 去重的话，
+  // 300 部书架光这一项就要上百毫秒。写 LS.comics 时置空（见 save）。
+  const shelfMemo = { list: null };
+
   const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
-  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const save = (k, v) => {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+    if (k === LS.comics) shelfMemo.list = null; // 书架变了，快照作废
+  };
+  // 另一个标签页改了书架：本地快照跟着作废（localStorage 是跨标签共享的）
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key === LS.comics) shelfMemo.list = null;
+  });
 
   /* ---- 图片尺寸缓存（IndexedDB） ----
    * 每张看过的图都会记一条宽高，用来提前撑开高度、避免翻页时跳动。
@@ -482,6 +498,22 @@
     const s = String(t || '').replace(/\s/g, '');
     return s ? s.slice(0, 1).toUpperCase() : '?';
   };
+
+  /** 封面内容：有地址就 <img loading=lazy>，没有就首字占位（src 传 imgUrl() 的结果） */
+  const coverInner = (src, title) => {
+    const ch = esc(firstChar(title));
+    return src ? `<img src="${src}" alt="" loading="lazy" decoding="async" data-ph="${ch}">` : ch;
+  };
+
+  // 图片加载错误不冒泡，只能在捕获阶段兜住：封面挂了就退回「渐变底 + 首字」，别留一块空底
+  window.addEventListener('error', (e) => {
+    const im = e.target;
+    if (!im || im.tagName !== 'IMG' || !im.dataset || !im.dataset.ph) return;
+    const box = im.parentNode;
+    if (!box) return;
+    box.classList.add('ph');
+    box.textContent = im.dataset.ph;
+  }, true);
 
   // 章节列表顺序：asc 正序（第 1 话在前）/ desc 倒序（最新在前），选择记在本地
   const chOrder = () => (load(LS.order, 'asc') === 'desc' ? 'desc' : 'asc');
@@ -711,27 +743,51 @@
     return !aa || !ba || aa === ba;
   }
 
-  /** 读书架时顺手合并同源同名条目：优先保留有阅读进度的那条（章节 id 跟页面绑定，不能混着搬） */
+  /** 分桶用的键：sameBook 只可能命中「同源 + 书名归一化后相同」的条目，
+   *  所以先按这个键分桶再比，和全表比完全等价，复杂度却从 O(n²) 降到 O(n)。 */
+  const bookKey = (b) => (b.src || 'msd') + '|' + shelfTitle(b.title);
+
+  /** 读书架时顺手合并同源同名条目：优先保留有阅读进度的那条（章节 id 跟页面绑定，不能混着搬）。
+   *  结果缓存在 shelfMemo，写 LS.comics 时失效：一次渲染里 shelf() 会被调用十几次，
+   *  每次都 JSON.parse 一遍再去重，300 部书架白白花掉上百毫秒。 */
   function shelf() {
+    if (shelfMemo.list) return shelfMemo.list;
     const list = load(LS.comics, []);
-    if (list.length < 2) return list;
+    if (list.length < 2) { shelfMemo.list = list; return list; }
+
+    // 第一遍只分桶：没有任何同名条目就直接返回，连 hist / read / upd 都不用读
+    const boxes = new Map();
+    for (const b of list) {
+      const k = bookKey(b);
+      const box = boxes.get(k);
+      if (box) box.push(b); else boxes.set(k, [b]);
+    }
+    let hasDup = false;
+    for (const box of boxes.values()) if (box.length > 1) { hasDup = true; break; }
+    if (!hasDup) { shelfMemo.list = list; return list; }
+
     const histAll = load(LS.hist, {});
     const readAll = load(LS.read, {});
     const updAll = load(LS.upd, {});
     const hasProgress = (b) => !!(histAll[itemKey(b.src, b.id)] || readAll[itemKey(b.src, b.id)]);
     const out = [];
+    const seen = new Map(); // bookKey -> 已放进 out 的条目（连它在 out 里的下标一起记）
     let dirty = false;
     let hDirty = false;
     let rDirty = false;
     let uDirty = false;
     for (const b of list) {
-      const i = out.findIndex((x) => sameBook(x, b));
-      if (i < 0) {
+      const k = bookKey(b);
+      let slot = seen.get(k);
+      if (!slot) { slot = []; seen.set(k, slot); }
+      const hit = slot.find((x) => sameBook(x.b, b));
+      if (!hit) {
+        slot.push({ b, i: out.length });
         out.push(b);
         continue;
       }
       dirty = true;
-      const cur = out[i];
+      const cur = hit.b;
       let keep = cur;
       let drop = b;
       if (hasProgress(b) && !hasProgress(cur)) { keep = b; drop = cur; }
@@ -741,7 +797,8 @@
       if (!keep.author) keep.author = drop.author;
       keep.readable = keep.readable !== false && drop.readable !== false;
       keep.addedAt = Math.min(keep.addedAt || Date.now(), drop.addedAt || Date.now());
-      out[i] = keep;
+      out[hit.i] = keep;
+      hit.b = keep;
       const dk = itemKey(drop.src, drop.id);
       if (histAll[dk]) { delete histAll[dk]; hDirty = true; }
       if (readAll[dk]) { delete readAll[dk]; rDirty = true; }
@@ -750,7 +807,8 @@
     if (hDirty) save(LS.hist, histAll);
     if (rDirty) save(LS.read, readAll);
     if (uDirty) save(LS.upd, updAll);
-    if (dirty) save(LS.comics, out);
+    if (dirty) save(LS.comics, out); // 这里会清快照，所以赋值放在它后面
+    shelfMemo.list = out;
     return out;
   }
 
@@ -1281,7 +1339,7 @@
       const readerHref = `#/r/${esc(hsrc)}/${esc(cid)}/${esc(h.chapterId)}`;
       heroHtml = `
       <section class="hero">
-        <a class="hero-cover${cover ? '' : ' ph'}" href="${readerHref}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(title))}</a>
+        <a class="hero-cover${cover ? '' : ' ph'}" href="${readerHref}">${coverInner(cover, title)}</a>
         <div class="hero-body">
           <div class="eyebrow">继续阅读</div>
           <h2>${esc(title)}</h2>
@@ -1306,7 +1364,7 @@
       <div class="card" data-card="${esc(cs + ':' + c.id)}">
         <b class="upd" hidden></b>
         <a href="#/c/${esc(cs)}/${esc(c.id)}">
-          <div class="cover${cover ? '' : ' ph'}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(c.title))}</div>
+          <div class="cover${cover ? '' : ' ph'}">${coverInner(cover, c.title)}</div>
           <div class="ctitle">${esc(c.title || c.id)}</div>
           <div class="cmeta"><span class="badge">${esc((SOURCES[cs] || SOURCES.msd).label)}</span>${meta}</div>
         </a>
@@ -1447,7 +1505,7 @@
           box.innerHTML = data.items.map((c) => `
             <div class="card">
               <a href="#/c/${esc(c.src)}/${esc(c.id)}">
-                <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+                <div class="cover${c.cover ? '' : ' ph'}">${coverInner(imgUrl(c.cover), c.title)}</div>
                 <div class="ctitle">${esc(c.title || c.id)}</div>
                 <div class="cmeta"><span class="badge">${esc(c.label || c.src)}</span>${esc([c.author, c.latest].filter(Boolean).join(' · '))}</div>
               </a>
@@ -1611,7 +1669,7 @@
         return `
       <div class="card">
         <a href="#/c/${esc(c.src)}/${esc(c.id)}">
-          <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+          <div class="cover${c.cover ? '' : ' ph'}">${coverInner(imgUrl(c.cover), c.title)}</div>
           <div class="ctitle">${esc(c.title || c.id)}</div>
           <div class="cmeta">${book ? `<span class="inlib">书架${n ? ' · 还有 ' + n + ' 话' : ''}</span>` : ''}<span class="badge">${esc(c.label || (SOURCES[c.src] || {}).label || c.src)}</span>${esc([c.latest, c.time].filter(Boolean).join(' · '))}</div>
         </a>
@@ -1731,7 +1789,7 @@
       <div class="wrap">
         <div class="topnav"><a href="#/">← 书架</a> · <span>${esc(comic.label)}</span></div>
         <div class="chead">
-          <div class="ccover${cover ? '' : ' ph'}" style="${cover ? `background-image:url('${cover}')` : ''}">${cover ? '' : esc(firstChar(comic.title))}</div>
+          <div class="ccover${cover ? '' : ' ph'}">${coverInner(cover, comic.title)}</div>
           <div class="cinfo">
             <h1>${esc(comic.title || comic.id)}</h1>
             <div class="dim">${esc(comic.author || '')}${comic.total ? ' · 共 ' + comic.total + ' 话' : ''}${comic.latest ? ' · 最新：' + esc(comic.latest) : ''}</div>
@@ -1859,7 +1917,7 @@
       body.innerHTML = `<div class="grid">${items.map((c) => `
         <div class="card">
           <a href="javascript:void(0)" data-sw="${esc(c.src)}:${esc(c.id)}">
-            <div class="cover${c.cover ? '' : ' ph'}" style="${c.cover ? `background-image:url('${imgUrl(c.cover)}')` : ''}">${c.cover ? '' : esc(firstChar(c.title))}</div>
+            <div class="cover${c.cover ? '' : ' ph'}">${coverInner(imgUrl(c.cover), c.title)}</div>
             <div class="ctitle">${esc(c.title || c.id)}</div>
             <div class="cmeta"><span class="badge">${esc(SOURCES[c.src].label)}</span>${esc(c.latest || '')}</div>
           </a>
