@@ -45,8 +45,9 @@ async function apiResponse(event, req) {
   const hit = await cache.match(req);
 
   if (hit) {
-    const date = Date.parse(hit.headers.get('date') || '');
-    const fresh = Number.isFinite(date) && Date.now() - date < API_TTL;
+    // 优先用 Worker 自己写的时间戳；Date 是运行时补的头，缺失时会误判成「永远过期」
+    const stamp = Number(hit.headers.get('x-sw-time')) || Date.parse(hit.headers.get('date') || '');
+    const fresh = Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp < API_TTL;
     if (!fresh) event.waitUntil(fetchAndCache(cache, req).catch(() => {}));
     const res = new Response(hit.body, hit);
     res.headers.set('x-sw', fresh ? 'hit' : 'stale');

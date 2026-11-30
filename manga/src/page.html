@@ -8,6 +8,7 @@
 <title>书架 · 漫栈</title>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon-180.png" />
 <style>
   :root{
     /* 霓虹玻璃：深空底 + 青紫渐变 */
@@ -2493,9 +2494,16 @@
     /* ---- 阅读设置：图片宽度 / 背景，记住选择 ---- */
     let rw = load('mk.rw', 'normal');
     let rbg = load('mk.rbg', 'dark');
+    // 手机浏览器地址栏跟着阅读背景走（纸白模式下不会再顶一条深色）
+    const THEME = { dark: '#070a14', black: '#000000', paper: '#ece5d8' };
+    const applyTheme = () => {
+      const m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.setAttribute('content', THEME[rbg] || '#070a14');
+    };
     const applyLook = () => {
       document.body.classList.remove('rw-narrow', 'rw-normal', 'rw-wide', 'rbg-dark', 'rbg-black', 'rbg-paper');
       document.body.classList.add('rw-' + rw, 'rbg-' + rbg);
+      applyTheme();
       invalidateTops(); // 图片宽度变了，每页高度跟着变，位置表作废
     };
     applyLook();
@@ -2601,6 +2609,8 @@
       clearTimeout(uiTimer);
       document.body.classList.remove('ui-hidden', 'rw-narrow', 'rw-normal', 'rw-wide',
         'rbg-dark', 'rbg-black', 'rbg-paper');
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) themeMeta.setAttribute('content', '#070a14'); // 离开阅读页恢复书架配色
       reader.removeEventListener('pointerdown', onTapDown);
       reader.removeEventListener('pointerup', onTapUp);
       window.removeEventListener('scroll', onScroll);

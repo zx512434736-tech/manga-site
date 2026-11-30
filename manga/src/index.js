@@ -21,6 +21,8 @@
 
 import PAGE from './page.html';
 import SW from './sw.txt';
+// iOS 加到主屏用的是 PNG（不认 SVG），这张是从 ICON 那张 SVG 渲染出来的 180×180
+import ICON180 from './icon-180.png';
 import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
 // UA 放在共享模块里：rules.js 的 searchInit 也要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
@@ -38,7 +40,10 @@ const MANIFEST = {
   display: 'standalone',
   background_color: '#070a14',
   theme_color: '#070a14',
-  icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+  icons: [
+    { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+    { src: '/icon-180.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
+  ],
 };
 
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
@@ -51,7 +56,7 @@ const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <rect x="312" y="168" width="96" height="212" rx="24" fill="url(#g)"/>
 </svg>`;
 
-const UNLOCK = `<!DOCTYPE html><html lang="zh-CN"><head>
+const unlockPage = (err = '') => `<!DOCTYPE html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>需要令牌</title>
 <style>
@@ -60,6 +65,7 @@ html,body{height:100%;margin:0;background:#070a14;color:#f2f6ff;
 .box{max-width:360px;margin:0 auto;padding:22vh 24px 0;text-align:center}
 h1{font-size:17px;font-weight:600;margin:0 0 6px}
 p{color:#93a0b8;font-size:13px;margin:0 0 22px}
+p.err{color:#ff9a9a;margin:14px 0 0}
 form{display:flex;gap:8px}
 input{flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
   border-radius:12px;padding:10px 12px;color:inherit;font:inherit;outline:none}
@@ -69,10 +75,12 @@ button{background:linear-gradient(135deg,#5eead4,#a78bfa);border:0;border-radius
 </style></head><body><div class="box">
 <h1>需要访问令牌</h1>
 <p>这是自用站点，输入令牌后浏览器会记住一年。</p>
-<form method="get" action="/">
+<form method="post" action="/unlock">
   <input type="password" name="t" placeholder="SITE_TOKEN" autofocus autocomplete="off">
   <button type="submit">进入</button>
-</form></div></body></html>`;
+</form>
+${err ? `<p class="err">${err}</p>` : ''}
+</div></body></html>`;
 
 /* ---------- 源配置 ----------
  * kind 决定用哪套解析器；readable 表示「章节图片能拿到，可以在本站读」
@@ -324,6 +332,8 @@ function json(data, status = 200) {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      // SW 用它判断缓存新不新：Date 头是运行时补的，缺了会误判成永远过期
+      'x-sw-time': String(Date.now()),
       ...SEC_HEADERS,
     },
   });
@@ -355,6 +365,9 @@ function hexToBytes(hex) {
  *   - cookie 里没有明文密码，单台设备泄露也只是这一条会话
  */
 const SESSION_TTL = 180 * 24 * 3600; // 秒
+// __Host- 前缀：浏览器强制要求 Secure + Path=/ 且不带 Domain，别的子域写不进同名 cookie。
+// 老版本用的是 mk=（没有前缀），authState 会把它换发成新的，登录状态不会丢。
+const COOKIE = '__Host-mk';
 const AUTH_FAIL_LIMIT = 40; // 同一 IP 每 10 分钟允许的失败次数
 const AUTH_FAIL_TTL = 600;
 
@@ -416,18 +429,21 @@ function readCookie(request, name) {
   return '';
 }
 
-/** 校验顺序：签名会话 → 老版本「cookie 存明文令牌」（自动升级）→ 首次 ?t= */
+/** 校验顺序：签名会话 → 老版本 cookie（自动换发）→ 首次 ?t= */
 async function authState(request, url, env) {
-  const cookie = readCookie(request, 'mk');
+  const cookie = readCookie(request, COOKIE);
   if (cookie && (await sessionOk(env, cookie))) return { ok: true, upgrade: false };
-  if (env.SITE_TOKEN && (await tokenEq(cookie, env.SITE_TOKEN))) return { ok: true, upgrade: true };
+  // 老的 mk=（签名会话或更早的明文令牌）：还认，但这次响应里换发 __Host- 版本
+  const legacy = readCookie(request, 'mk');
+  if (legacy && (await sessionOk(env, legacy))) return { ok: true, upgrade: true };
+  if (env.SITE_TOKEN && (await tokenEq(cookie || legacy, env.SITE_TOKEN))) return { ok: true, upgrade: true };
   const q = url.searchParams.get('t');
   if (env.SITE_TOKEN && q && (await tokenEq(q, env.SITE_TOKEN))) return { ok: true, upgrade: true };
   return { ok: false, upgrade: false };
 }
 
 const sessionCookie = (value) =>
-  `mk=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL}`;
+  `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL}`;
 
 /** 只对「鉴权失败」计数：正常浏览完全不受影响；同 IP 10 分钟失败太多次直接 429 */
 async function authThrottled(request) {
@@ -1154,6 +1170,17 @@ export default {
         headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=604800' },
       });
     }
+    if (url.pathname === '/icon-180.png') {
+      return new Response(ICON180, {
+        headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=604800' },
+      });
+    }
+    // 整站是私有的，别让搜索引擎爬
+    if (url.pathname === '/robots.txt') {
+      return new Response('User-agent: *\nDisallow: /\n', {
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=86400' },
+      });
+    }
     // 页面壳缓存脚本：不拦接口和图片，只让断网时还能打开书架
     if (url.pathname === '/sw.js') {
       return new Response(SW, {
@@ -1162,6 +1189,31 @@ export default {
           'cache-control': 'no-cache',
           'service-worker-allowed': '/',
         },
+      });
+    }
+
+    /* ---------- 解锁 ---------- */
+    // 令牌走 POST：不再出现在地址栏、浏览器历史、Referer 里。
+    // 老的 GET ?t= 仍然兼容（authState 里那条），失效链接不至于打不开。
+    if (url.pathname === '/unlock') {
+      if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+      if (!env.SITE_TOKEN) return html(unlockPage('站点还没配置 SITE_TOKEN。'), 500);
+      let token = '';
+      try {
+        const form = await request.formData();
+        token = String(form.get('t') || '');
+      } catch {
+        return html(unlockPage('表单没读懂，再试一次。'), 400);
+      }
+      if (!(await tokenEq(token, env.SITE_TOKEN))) {
+        if (await authThrottled(request)) {
+          return html(unlockPage('尝试太频繁了，等 10 分钟再试。'), 429, { 'retry-after': String(AUTH_FAIL_TTL) });
+        }
+        return html(unlockPage('令牌不对。'), 401);
+      }
+      return new Response(null, {
+        status: 303, // 303 让浏览器把 POST 换成 GET 再跳
+        headers: { location: '/', 'set-cookie': sessionCookie(await makeSession(env)) },
       });
     }
 
@@ -1174,7 +1226,7 @@ export default {
             'retry-after': String(AUTH_FAIL_TTL),
           });
         }
-        return html(UNLOCK, 401);
+        return html(unlockPage(), 401);
       }
       // 首次 ?t= 解锁、或老版本明文令牌 cookie：换成签名会话并跳回干净地址
       if (auth.upgrade) {
@@ -1214,6 +1266,38 @@ export default {
     }
 
     try {
+      /* ---------- 体检：Cron 心跳 + 源健康度（给自己看，走鉴权） ---------- */
+      if (url.pathname === '/api/health') {
+        const now = Date.now();
+        const feed = env.FEED ? await env.FEED.get(FEED_KEY, 'json').catch(() => null) : null;
+        const feedAt = (feed && feed.at) || 0;
+        const sources = {};
+        let worst = 'ok';
+        for (const s of Object.values(SOURCES)) {
+          const h = await readHealth(s);
+          const ops = {};
+          for (const op of HEALTH_OPS) ops[op] = h[op] ? h[op].state : 'unknown';
+          const state = HEALTH_OPS.reduce(
+            (acc, op) => ((SEVERITY[ops[op]] ?? -1) > (SEVERITY[acc] ?? -1) ? ops[op] : acc),
+            'unknown'
+          );
+          if ((SEVERITY[state] ?? -1) > (SEVERITY[worst] ?? -1)) worst = state;
+          sources[s.key] = { state, ops };
+        }
+        return json({
+          ok: true,
+          ts: now,
+          worst,
+          // Cron 每 10 分钟跑一轮；30 分钟没更新基本就是它挂了或 KV 写不进去
+          feed: {
+            at: feedAt,
+            ageSec: feedAt ? Math.round((now - feedAt) / 1000) : null,
+            stale: !feedAt || now - feedAt > 30 * 60 * 1000,
+          },
+          sources,
+        });
+      }
+
       /* ---------- 源健康度：前端用它决定要不要提示「某个源现在不能用」 ---------- */
       if (url.pathname === '/api/sources') {
         const list = await Promise.all(
@@ -1734,6 +1818,7 @@ export default {
         {
           routes: [
             '/',
+            '/robots.txt',
             '/api/search?q=',
             '/api/search?q=&src=msd',
             '/api/comic?id=&src=',
@@ -1741,6 +1826,7 @@ export default {
             '/api/recent',
             '/api/recent?src=msd',
             '/api/sources',
+            '/api/health',
             '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',
             '/api/chapter?id=&src=&comic=&alt=',
             '/img?u=',

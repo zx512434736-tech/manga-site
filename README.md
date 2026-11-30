@@ -41,7 +41,7 @@ docs/NOTES.md              架构决策、踩坑清单、七步优化演进记�
 cd manga
 cp .dev.vars.example .dev.vars     # 填 SITE_TOKEN / AES_KEY_HEX
 npx wrangler dev --port 8799
-# 打开 http://127.0.0.1:8799/?t=你的SITE_TOKEN
+# 打开 http://127.0.0.1:8799/ ，在页面上输入 SITE_TOKEN（旧的 /?t=令牌 仍然兼容）
 ```
 
 自检（改完代码先跑这个，`deploy` 也会自动跑）：
@@ -58,6 +58,14 @@ npm test          # 章号解析 / 目录清洗 / 同步合并的单测
 ```bash
 cd manga
 npm run deploy
+```
+
+部署后自检（需要已解锁的 cookie）：
+
+```
+GET /api/ping      → {"ok":true}
+GET /api/health    → 更新榜 Cron 心跳（feed.ageSec / stale）+ 各源健康度
+GET /robots.txt    → Disallow: /
 ```
 
 **注意本机的一个坑**：wrangler 的授权凭证写在真实用户目录

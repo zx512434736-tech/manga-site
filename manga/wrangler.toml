@@ -35,3 +35,9 @@ ALLOWED_IMG_HOSTS = "baipiaoguai.org,ecombdimg.com"
 type = "Text"
 globs = ["**/*.html", "**/*.txt"]
 fallthrough = true
+
+# iOS 主屏图标：PNG 以 ArrayBuffer 形式打进 Worker，再原样吐给 /icon-180.png
+[[rules]]
+type = "Data"
+globs = ["**/*.png"]
+fallthrough = true
