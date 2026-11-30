@@ -5,6 +5,7 @@
   "scripts": {
     "check": "node tools/check.mjs",
     "rules": "node tools/check-rules.mjs",
-    "deploy": "node tools/check.mjs && wrangler deploy"
+    "test": "node --test",
+    "deploy": "node tools/check.mjs && node --test && wrangler deploy"
   }
 }

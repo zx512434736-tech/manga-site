@@ -1,0 +1,26 @@
+name: check
+
+# 只跑离线检查：语法 + 源站解析回归 + 单测。不碰网络、不需要密钥。
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: manga
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # 项目没有运行时依赖，不需要 npm ci
+      - name: 语法 + 解析规则回归
+        run: node tools/check.mjs
+
+      - name: 单测
+        run: node --test
