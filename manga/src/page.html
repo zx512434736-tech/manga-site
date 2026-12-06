@@ -2501,6 +2501,8 @@
     chapterCache.set(key, data);
     if (chapterCache.size > 30) chapterCache.delete(chapterCache.keys().next().value);
   }
+  // 已经提示过「用的是本地清单」的章节：一话提示一次，翻页不重复弹
+  const STALE_NOTICED = new Set();
 
   /** 预取章节清单；imgCount>0 时顺带抓前 N 张图。重复调用只发一次请求 */
   function prefetchChapter(src, comicId, chapterId, alt, imgCount = 0) {
@@ -2602,6 +2604,13 @@
     }
 
     comic = comic || await comicP;
+
+    /* 兜底数据要留痕：这份清单来自服务端 KV，说明源站这一刻取不到（超时/404/挂掉）。
+     * 图还是能看，但别让人以为源站好好的——顺带解释为什么可能缺页。 */
+    if (data.stale && !STALE_NOTICED.has(chKey)) {
+      STALE_NOTICED.add(chKey);
+      toast('源站这一话暂时取不到，先用本地存的清单');
+    }
     // 章节地址统一带上漫画 id：漫画1234、W漫画的章节 URL 都需要它来拼
     const chMeta = comic ? (comic.chapters || []).find((c) => c.id === chapterId) : null;
 

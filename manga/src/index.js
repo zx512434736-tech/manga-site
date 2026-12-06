@@ -10,8 +10,9 @@
  *   /img          代理图片（补 Referer 绕防盗链 + 边缘缓存）
  *   /api/ping     健康检查
  *
- * 不落盘、不写数据库、不存图：这是一个「透传 + 缓存」的 Worker。
- * 图片只在 Cloudflare 边缘缓存里短暂停留，不进入任何持久存储。
+ * 不存图：这是一个「透传 + 缓存」的 Worker。图片只在 Cloudflare 边缘缓存里短暂停留，
+ * 不进入任何持久存储。唯一落 KV 的是「章节图片清单」（URL 数组，30 天），用于源站抖动/
+ * 下线时还能翻已经取过的章节——清单里没有图片本身，图片仍从源站 CDN 取。
  *
  * 安全：
  *   1. 全站需要 SITE_TOKEN（cookie 或 ?t=），否则 403。
@@ -29,6 +30,7 @@ import { UA } from './ua.js';
 import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
 import { makeSyncTools } from './sync.js';
 import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
+import { chStoreKey, packChapter, unpackChapter, CH_STORE_TTL } from './chstore.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -282,6 +284,45 @@ async function fetchT(url, init = {}, ms = SOURCE_TIMEOUT) {
  */
 const COMIC_TTL = 600; // 目录 10 分钟（过期后 6 小时内先给旧的、后台刷新）
 const CHAPTER_TTL = 1800; // 章节图片清单 30 分钟（不做 SWR：条目仍然 30 分钟就过期）
+
+/* ---------- 章节清单的持久层（KV，30 天） ----------
+ * 边缘缓存只有 30 分钟，源站一抖就什么都读不到；KV 这层让「已经取过的章节」在源站挂掉时
+ * 还能翻。读写形状校验都在 chstore.js，这里只负责通道（用 FEED 那个 namespace）。
+ */
+async function kvGetChapter(env, key) {
+  if (!env || !env.FEED) return null;
+  try {
+    return unpackChapter(await env.FEED.get(key, 'json'));
+  } catch {
+    return null; // KV 读失败等同于没存过，回源即可
+  }
+}
+
+function kvPutChapter(env, ctx, key, payload) {
+  if (!env || !env.FEED || !ctx || !ctx.waitUntil || !payload) return;
+  ctx.waitUntil(
+    env.FEED.put(key, JSON.stringify(payload), { expirationTtl: CH_STORE_TTL }).catch(() => {})
+  );
+}
+
+/** 章节响应统一从这里出：图片地址在出站时才换成 /img 代理路径，KV 里存的始终是源站原图。 */
+function chapterPayload(src, id, got, cacheState, extra) {
+  const out = json({
+    ok: true,
+    src: src.key,
+    chapterId: id,
+    title: got.title || '',
+    prev: null,
+    next: null,
+    count: got.images.length,
+    images: got.images.map(imgPath),
+    ...(extra || {}),
+  });
+  out.headers.set('x-cache', cacheState);
+  // 别让浏览器按缓存这份 JSON：清单可能来自 KV，前端按需自己决定要不要 fresh
+  out.headers.set('cache-control', 'no-store');
+  return out;
+}
 
 /** 并发闸门：一次最多跑 n 个，其余排队。
  *  更新检查一轮要问 30 部，全放出去会同时拉起 30 个请求 + 30 份大页面文本（内存和正则 CPU 都是尖峰），
@@ -1665,11 +1706,19 @@ export default {
           if (hit) return hit.res; // 章节不做 SWR：30 分钟后回源一次，代价可控
         }
 
+        /* L2：KV 里 30 天的清单。命中就不再打扰源站——同一话的图片序列是固定的，
+         * 这也让「边缘缓存被逐出」之后的冷启动不必重走一遍源站。 */
+        const kvKey = chStoreKey({ src: src.key, comicId, id, alt: rawAlt });
+        const stored = await kvGetChapter(env, kvKey);
+        if (stored && !forceFresh) return chapterPayload(src, id, stored, 'KV');
+
         // 漫画1234 的章节地址是 /comic/<漫画id>/<章节id>.html，需要前端把 comic 带过来
         // 10 秒而不是 12 秒：后面还要再跳一次阅读页，两边加起来必须留在 Workers 的 30 秒内
         const res = await fetchSourceSafe(src, chapterPath(src, id, comicId), { timeout: 10000 });
         if (res.status === 404) {
-          // 站点活着，只是这一话没了；同样不写健康度
+          /* 源站活着，只是这一话没了。但「没了」对读者不等于「看不了」：
+           * 图还在 CDN 上，KV 里也有清单，先把旧清单给出去，比一个 404 有用。 */
+          if (stored) return chapterPayload(src, id, stored, 'KV-STALE', { stale: true, detail: '源站已无这一话，用本地清单' });
           return json(
             {
               error: 'dead_link',
@@ -1683,6 +1732,7 @@ export default {
         if (!res.ok) {
           const fail = sourceFailure(src, res.status);
           await markHealth(src, 'chapter', fail.error, 'HTTP ' + res.status);
+          if (stored) return chapterPayload(src, id, stored, 'KV-STALE', { stale: true, detail: '源站 HTTP ' + res.status });
           return json(fail, 502);
         }
         await markHealth(src, 'chapter', 'ok', '');
@@ -1741,6 +1791,7 @@ export default {
             // 超时要说「超时」：原来一律报「清单是空的」，看起来像源站没这一话，实际只是没等够
             if (hookErr && hookErr.timeout) {
               await markHealth(src, 'chapter', 'source_timeout', '阅读页超时');
+              if (stored) return chapterPayload(src, id, stored, 'KV-STALE', { stale: true, detail: '阅读页超时，用本地清单' });
               return json(
                 {
                   error: 'source_timeout',
@@ -1753,6 +1804,7 @@ export default {
               );
             }
             await markHealth(src, 'chapter', 'source_changed', '章节页取图失败');
+            if (stored) return chapterPayload(src, id, stored, 'KV-STALE', { stale: true, detail });
             return json(
               {
                 error: 'no_images',
@@ -1766,18 +1818,10 @@ export default {
             );
           }
           // 这两个站的「上一章/下一章」要么没有、要么是试看版，交给前端按目录顺序推
-          const out = json({
-            ok: true,
-            src: src.key,
-            chapterId: id,
-            title,
-            prev: null,
-            next: null,
-            count: images.length,
-            images: images.map(imgPath),
-          });
-          out.headers.set('x-cache', 'MISS');
+          const out = chapterPayload(src, id, { title, images }, 'MISS');
           cachePut(ck, out, CHAPTER_TTL, ctx);
+          // 清单同时进 KV：下次边缘缓存过期/被逐出时，这一话不用再问源站
+          kvPutChapter(env, ctx, kvKey, packChapter({ src: src.key, title, images }));
           return out;
         }
 
