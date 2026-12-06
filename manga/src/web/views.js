@@ -6,7 +6,7 @@ import { APP, SOURCES, ALL, FEED_SRCS, curFilter, setFilter, toast } from './env
 import { load, save, LS } from './store.js';
 import { esc, imgUrl, coverInner, firstChar, noFromName, itemKey } from './text.js';
 import { shelf, putOnShelf, markGone } from './shelf.js';
-import { getComic, normalize, staleComic, api, FAIL_CN, loadSourceWarn } from './api.js';
+import { getComic, normalize, staleComic, api, chapterUrl, FAIL_CN, loadSourceWarn } from './api.js';
 import { updMap, updAgoTxt, updDelta, paintBadges, checkUpdates } from './updates.js';
 import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { openShareImage } from './share.js';
@@ -153,6 +153,30 @@ import { openSwitch } from './comic.js';
       ${tabbarHtml(searching ? 'search' : 'home')}`;
 
     bindNav(submit);
+
+    /* 书架顶部的「继续阅读」是首屏主路径：点下去直接进阅读器，中间没有目录页可以缓冲，
+     * 于是那一话的清单请求（线上实测 0.84s）和首图请求全都得现等。
+     * 这里在书架画完之后提前取回来——清单进 SW 缓存，头两页图进浏览器 immutable 缓存，
+     * 点「继续阅读」时首屏基本是立刻出来的。用户只是看看书架没点，代价是一个 13KB JSON。 */
+    if (rec && !searching) {
+      const [hkey0, h0] = rec;
+      const hsrc0 = h0.src || 'msd';
+      const cid0 = h0.comicId || hkey0.slice(hkey0.indexOf(':') + 1);
+      const def0 = SOURCES[hsrc0];
+      if (def0 && def0.readable && h0.chapterId) {
+        setTimeout(() => {
+          if (!document.querySelector('.hero')) return; // 已经翻到别的页了
+          api(chapterUrl(hsrc0, cid0, h0.chapterId)).then((d) => {
+            (d.images || []).slice(0, 2).forEach((s) => {
+              const im = new Image();
+              im.decoding = 'async';
+              im.src = s;
+              if (im.decode) im.decode().catch(() => {});
+            });
+          }).catch(() => {});
+        }, 800);
+      }
+    }
 
     const segBox = document.getElementById('seg');
     if (segBox) segBox.onclick = (e) => {

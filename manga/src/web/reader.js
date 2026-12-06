@@ -6,7 +6,7 @@ import { APP, SOURCES, toast } from './env.js';
 import { load, save, LS, dimsMap, dimsReady, idbPut } from './store.js';
 import { esc, noFromName, itemKey } from './text.js';
 import { shelf, putOnShelf, markGone, sameBook } from './shelf.js';
-import { getComic, normalize, comicCache, errTip, api } from './api.js';
+import { getComic, normalize, comicCache, errTip, api, chapterUrl } from './api.js';
 import { openSwitch } from './comic.js';
 import { markRead } from './history.js';
 import { runtime } from './runtime.js';
@@ -17,15 +17,6 @@ import { runtime } from './runtime.js';
   const PREFETCHED = new Set();
 
   /* ---------------- 阅读器 ---------------- */
-
-  function chapterUrl(src, comicId, chapterId, alt) {
-    let u = '/api/chapter?id=' + encodeURIComponent(chapterId) + '&src=' + src +
-      '&comic=' + encodeURIComponent(comicId);
-    // 同章号有重复上传时把备选副本一起带上（目录合并时记在 alt 里）。
-    // 现在的源都是「一话一个 id」，这条留着是为了将来接同类模板站点。
-    if (alt && alt.length) u += '&alt=' + encodeURIComponent(alt.join(','));
-    return u;
-  }
 
   /** 取一话：所有源都由后端 /api/chapter 直接给好 images */
   const fetchChapter = (src, comicId, chapterId, alt) => api(chapterUrl(src, comicId, chapterId, alt));
@@ -51,6 +42,9 @@ import { runtime } from './runtime.js';
         const im = new Image();
         im.decoding = 'async';
         im.src = s;
+        // 下完就顺手解码：不解码的话，滚到那一页时还要在主线程解一张 1200×1600，
+        // 手机上会掉一帧到两帧（表现为「图出来了但卡一下」）。解码失败无所谓，忽略。
+        if (im.decode) im.decode().catch(() => {});
       });
     };
 
@@ -90,8 +84,18 @@ import { runtime } from './runtime.js';
     };
 
     let data = chapterCache.get(chKey);
+    // 上一章可能已经把这一话预取到一半了：等它那个请求，别再发一个一模一样的
+    if (!data && prefetchPending.has(chKey)) data = await prefetchPending.get(chKey).catch(() => null);
     if (!data) {
-      APP.innerHTML = '<div class="rloading">载入中…</div>';
+      /* 骨架屏而不是「载入中…」：顶栏先出来，用户随时能返回；
+       * 下面两页灰块按 2:3 占位，图真到了不会二次跳动。 */
+      APP.innerHTML = `
+        <div class="pgbar"><i></i></div>
+        <div class="rbar">
+          <a class="rbtn" href="#/c/${esc(src)}/${esc(comicId)}" title="返回目录">←</a>
+          <div class="rmid"><div class="rtitle">载入中…</div></div><div class="ract"></div>
+        </div>
+        <div class="rskeleton"><i></i><i></i></div>`;
       try {
         try {
           data = await fetchChapter(src, comicId, chapterId, altOf(comic));
@@ -233,6 +237,7 @@ import { runtime } from './runtime.js';
         const im = new Image();
         im.decoding = 'async';
         im.src = u;
+        if (im.decode) im.decode().catch(() => {});
       }
     };
     const reader = document.getElementById('reader');
@@ -291,6 +296,11 @@ import { runtime } from './runtime.js';
     let io = null;
     if (gated.length) {
       if (typeof IntersectionObserver === 'function') {
+        /* 提前多远开始取图，跟着网络走：慢网下多提前几屏，否则滚到了图还没下完；
+         * 快网维持 2.5 屏——再往前就容易一口气把源站撞进限流（整章一次拉正是
+         * 「限流」报错的主要来源）。effectiveType 取不到时按 4g 处理。 */
+        const netType = (navigator.connection && navigator.connection.effectiveType) || '';
+        const ahead = /2g$/.test(netType) ? '600% 0px' : /3g$/.test(netType) ? '400% 0px' : '250% 0px';
         io = new IntersectionObserver((entries) => {
           for (const en of entries) {
             if (!en.isIntersecting) continue;
@@ -298,7 +308,7 @@ import { runtime } from './runtime.js';
             io.unobserve(im);
             if (!im.src) im.src = im.dataset.dsrc;
           }
-        }, { rootMargin: '250% 0px' });
+        }, { rootMargin: ahead });
         gated.forEach((im) => io.observe(im));
       } else {
         gated.forEach((im) => { im.src = im.dataset.dsrc; });
@@ -488,6 +498,9 @@ import { runtime } from './runtime.js';
         window.scrollTo(0, Math.round((Number(pageRange.value) / 1000) * Math.max(0, max)));
         const [n, total] = pageInfo();
         if (pageNum) pageNum.textContent = n + ' / ' + total;
+        /* 这里故意不预取：拖动时 oninput 每变一次就触发，挨个位置预取会把整章的图
+         * 全排上队（正是「限流」报错的来源）。松手时 onchange → updateSlider 会按
+         * 落点补一次 preloadAhead，够用。 */
       };
       pageRange.onchange = updateSlider;
     }

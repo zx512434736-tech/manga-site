@@ -6,7 +6,7 @@ import { APP, SOURCES, ALL, toast } from './env.js';
 import { load, save, LS, chOrder } from './store.js';
 import { esc, imgUrl, coverInner, itemKey, maxNoOf } from './text.js';
 import { shelf, putOnShelf, markGone, sameBook } from './shelf.js';
-import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache } from './api.js';
+import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache, chapterUrl } from './api.js';
 import { updMap } from './updates.js';
 import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { parseTarget } from './views.js';
@@ -136,6 +136,33 @@ import { parseTarget } from './views.js';
       ${tabbarHtml('home')}`;
 
     bindNav();
+
+    /* 目录页就把「马上要点进去的那一话」的图片清单取回来。
+     * 从目录点进阅读器时，/api/chapter 是一个完整 RTT（线上实测 0.84s），而前端必须
+     * 先拿到这份清单才知道第一张图该取哪个地址——这段时间页面上什么都没有，是纯等待。
+     * 提前取一次，结果会落进 Service Worker 的 /api/chapter 缓存（TTL 3 分钟），
+     * 点进去时直接命中，首图不用再等这个 RTT。用户没点进去的代价只是一个 13KB 的 JSON。 */
+    const enterId = comic.readable && chs.length
+      ? (hist && chs.some((c) => c.id === hist.chapterId) ? hist.chapterId : chs[0].id)
+      : '';
+    if (enterId) {
+      const alt = (chs.find((c) => c.id === enterId) || {}).alt;
+      setTimeout(() => {
+        // 已经离开目录页（点了别的链接）就别再发了
+        if (!document.getElementById('chlist')) return;
+        api(chapterUrl(comic.src, comic.id, enterId, alt)).then((d) => {
+          /* 清单到手就把头两页的图也拉下来。图是 immutable 长缓存，进阅读器时
+           * <img src> 直接命中浏览器缓存，首屏不用等任何一个 RTT。
+           * 只拉 2 张：首屏（手机 844px）大约露一页半，第 3 页开始交给阅读器自己的预取。 */
+          (d.images || []).slice(0, 2).forEach((s) => {
+            const im = new Image();
+            im.decoding = 'async';
+            im.src = s;
+            if (im.decode) im.decode().catch(() => {});
+          });
+        }).catch(() => {});
+      }, 700);
+    }
 
     const sb = document.getElementById('switchBtn');
     if (sb) sb.onclick = () => openSwitch(comic);

@@ -238,14 +238,23 @@
   .reader{max-width:var(--rw);margin:0 auto;padding:56px 0 0;transition:padding-top .22s var(--ease)}
   body.ui-hidden .reader{padding-top:0}
   .pwrap{position:relative;line-height:0;background:var(--pagebg);min-height:60px}
-  /* auto 9/16：图片加载出真实尺寸前先按 9:16 占位，避免「没 src 的页高度为 0」导致
+  /* auto 2/3：图片加载出真实尺寸前先按 2:3 占位，避免「没 src 的页高度为 0」导致
    * 整章塌缩、滚动位置乱跳。加载完成后自动用图片自己的比例（inline 的 aspect-ratio 优先）。
-   * 取 9:16 是量出来的：当前源的正片多为 800×1412（≈1/1.765），比 3:4 的猜测准得多。 */
-  .reader img{display:block;width:100%;height:auto;aspect-ratio:auto 9/16;background:var(--pagebg)}
+   * 原来用 9:16(0.5625)，但那是照漫画1234 的正片（800×1412）量的；W漫画的正片是
+   * 1200×1600（0.75）这类，跨源实测中位 0.69。取 2:3(0.667) 让两个源的占位误差都在
+   * 一成半以内——占位越准，图片撑开时把下面的页顶走、正读的那一行飘掉的幅度就越小。 */
+  .reader img{display:block;width:100%;height:auto;aspect-ratio:auto 2/3;background:var(--pagebg)}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
   .rloading{display:flex;align-items:center;justify-content:center;height:70vh;color:var(--dim)}
+  /* 翻章时清单还没回来：先摆两页灰块占住画面，比一句「载入中…」更像内容正在来。
+   * 比例跟 .reader img 的占位一致，图真到了位置不会跳。 */
+  .rskeleton{padding:56px 0 0}
+  .rskeleton i{display:block;width:100%;aspect-ratio:2/3;background:var(--pagebg);
+    animation:skpulse 1.3s ease-in-out infinite}
+  .rskeleton i+i{margin-top:2px;animation-delay:.2s}
+  @keyframes skpulse{0%,100%{opacity:.45}50%{opacity:1}}
 
   .errbox{background:rgba(255,92,173,.08);border:1px solid rgba(255,92,173,.28);color:#ffc2dd;
     border-radius:14px;padding:16px 18px;font-size:13.5px;line-height:1.75}

@@ -83,6 +83,16 @@ import { esc, sortChapters } from './text.js';
     return data;
   }
 
+  /** 章节接口地址。放在这里而不是 reader.js：目录页也要用同一个地址去预取，
+   *  两边拼串不一致的话 SW 缓存键对不上，预取就白做了。 */
+  function chapterUrl(src, comicId, chapterId, alt) {
+    let u = '/api/chapter?id=' + encodeURIComponent(chapterId) + '&src=' + src +
+      '&comic=' + encodeURIComponent(comicId);
+    // 同章号有重复上传时把备选副本一起带上（目录合并时记在 alt 里）。
+    if (alt && alt.length) u += '&alt=' + encodeURIComponent(alt.join(','));
+    return u;
+  }
+
   const normalize = (c) => {
     const s = c.src || 'msd'; // 'msd' 只是老条目的历史标记，已下线的源查不到 label，由调用方显示兜底
     const def = SOURCES[s] || {};
@@ -152,4 +162,4 @@ import { esc, sortChapters } from './text.js';
       '<span class="dim">这是最近一次请求的结果，源站恢复后会自动消失。</span>';
   }
 
-export { comicCache, comicStamp, COMIC_MEM_TTL, rememberComic, staleComic, api, apiPost, getComic, normalize, ERR_TIP, errTip, OP_CN, FAIL_CN, loadSourceWarn };
+export { comicCache, comicStamp, COMIC_MEM_TTL, rememberComic, staleComic, api, apiPost, getComic, normalize, chapterUrl, ERR_TIP, errTip, OP_CN, FAIL_CN, loadSourceWarn };
