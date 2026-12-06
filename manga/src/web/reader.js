@@ -388,10 +388,21 @@ import { runtime } from './runtime.js';
 
     let userMoved = false;
     const onIntent = () => { userMoved = true; };
+    let resumePrefetched = false;
     const reapply = () => {
       if (userMoved || target <= 0) return;
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      if (max > 0) window.scrollTo(0, Math.round(target * max));
+      if (max > 0) {
+        window.scrollTo(0, Math.round(target * max));
+        /* 恢复进度后，落点那一页的图一张都还没开始取：它既不在前 3 张 eager 里，
+         * 也还没进 IntersectionObserver 的观察窗口（那个要等下一帧才回调）。
+         * 实测有进度的章节首屏 284ms、从头看只要 139ms，差的就是这一段。
+         * 这里按落点直接排一次队——占位比例和真实值差一成半，取 n-1..n+3 足够盖住。 */
+        if (!resumePrefetched) {
+          resumePrefetched = true;
+          preloadAhead(currentPage(window.scrollY + 10));
+        }
+      }
     };
 
     /** 图片撑开导致布局变化：位置表立刻作废（保证这一帧算出的页码是对的），

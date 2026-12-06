@@ -6,7 +6,7 @@ import { APP, SOURCES, ALL, FEED_SRCS, curFilter, setFilter, toast } from './env
 import { load, save, LS } from './store.js';
 import { esc, imgUrl, coverInner, firstChar, noFromName, itemKey } from './text.js';
 import { shelf, putOnShelf, markGone } from './shelf.js';
-import { getComic, normalize, staleComic, api, chapterUrl, FAIL_CN, loadSourceWarn } from './api.js';
+import { getComic, normalize, staleComic, api, chapterUrl, warmChapter, FAIL_CN, loadSourceWarn } from './api.js';
 import { updMap, updAgoTxt, updDelta, paintBadges, checkUpdates } from './updates.js';
 import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { openShareImage } from './share.js';
@@ -164,16 +164,12 @@ import { openSwitch } from './comic.js';
       const cid0 = h0.comicId || hkey0.slice(hkey0.indexOf(':') + 1);
       const def0 = SOURCES[hsrc0];
       if (def0 && def0.readable && h0.chapterId) {
+        // 有进度时点进去会滚到上次位置，要预取的是落点那几页，不是开头两页
         setTimeout(() => {
           if (!document.querySelector('.hero')) return; // 已经翻到别的页了
-          api(chapterUrl(hsrc0, cid0, h0.chapterId)).then((d) => {
-            (d.images || []).slice(0, 2).forEach((s) => {
-              const im = new Image();
-              im.decoding = 'async';
-              im.src = s;
-              if (im.decode) im.decode().catch(() => {});
-            });
-          }).catch(() => {});
+          api(chapterUrl(hsrc0, cid0, h0.chapterId))
+            .then((d) => warmChapter(d.images, h0.ratio || 0))
+            .catch(() => {});
         }, 800);
       }
     }

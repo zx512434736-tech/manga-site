@@ -6,7 +6,7 @@ import { APP, SOURCES, ALL, toast } from './env.js';
 import { load, save, LS, chOrder } from './store.js';
 import { esc, imgUrl, coverInner, itemKey, maxNoOf } from './text.js';
 import { shelf, putOnShelf, markGone, sameBook } from './shelf.js';
-import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache, chapterUrl } from './api.js';
+import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache, chapterUrl, warmChapter } from './api.js';
 import { updMap } from './updates.js';
 import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { parseTarget } from './views.js';
@@ -147,20 +147,14 @@ import { parseTarget } from './views.js';
       : '';
     if (enterId) {
       const alt = (chs.find((c) => c.id === enterId) || {}).alt;
+      // 有进度时点进去会滚到上次位置，预取的应该是落点那几页，不是开头两页
+      const ratio = hist && hist.chapterId === enterId ? hist.ratio || 0 : 0;
       setTimeout(() => {
         // 已经离开目录页（点了别的链接）就别再发了
         if (!document.getElementById('chlist')) return;
-        api(chapterUrl(comic.src, comic.id, enterId, alt)).then((d) => {
-          /* 清单到手就把头两页的图也拉下来。图是 immutable 长缓存，进阅读器时
-           * <img src> 直接命中浏览器缓存，首屏不用等任何一个 RTT。
-           * 只拉 2 张：首屏（手机 844px）大约露一页半，第 3 页开始交给阅读器自己的预取。 */
-          (d.images || []).slice(0, 2).forEach((s) => {
-            const im = new Image();
-            im.decoding = 'async';
-            im.src = s;
-            if (im.decode) im.decode().catch(() => {});
-          });
-        }).catch(() => {});
+        api(chapterUrl(comic.src, comic.id, enterId, alt))
+          .then((d) => warmChapter(d.images, ratio))
+          .catch(() => {});
       }, 700);
     }
 

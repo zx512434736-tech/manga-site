@@ -859,6 +859,25 @@
     if (alt && alt.length) u += "&alt=" + encodeURIComponent(alt.join(","));
     return u;
   }
+  function warmChapter(images, ratio) {
+    const list = images || [];
+    if (!list.length) return;
+    let pick;
+    if (!(ratio > 0.05)) {
+      pick = list.slice(0, 2);
+    } else {
+      const at = Math.min(list.length - 1, Math.max(0, Math.round((list.length - 1) * ratio)));
+      pick = list.slice(Math.max(0, at - 1), at + 2);
+    }
+    pick.forEach((s) => {
+      if (!s) return;
+      const im = new Image();
+      im.decoding = "async";
+      im.src = s;
+      if (im.decode) im.decode().catch(() => {
+      });
+    });
+  }
   var normalize = (c) => {
     const s = c.src || "msd";
     const def = SOURCES[s] || {};
@@ -1636,17 +1655,10 @@
     const enterId = comic.readable && chs.length ? hist && chs.some((c) => c.id === hist.chapterId) ? hist.chapterId : chs[0].id : "";
     if (enterId) {
       const alt = (chs.find((c) => c.id === enterId) || {}).alt;
+      const ratio = hist && hist.chapterId === enterId ? hist.ratio || 0 : 0;
       setTimeout(() => {
         if (!document.getElementById("chlist")) return;
-        api(chapterUrl(comic.src, comic.id, enterId, alt)).then((d) => {
-          (d.images || []).slice(0, 2).forEach((s) => {
-            const im = new Image();
-            im.decoding = "async";
-            im.src = s;
-            if (im.decode) im.decode().catch(() => {
-            });
-          });
-        }).catch(() => {
+        api(chapterUrl(comic.src, comic.id, enterId, alt)).then((d) => warmChapter(d.images, ratio)).catch(() => {
         });
       }, 700);
     }
@@ -1985,15 +1997,7 @@
       if (def0 && def0.readable && h0.chapterId) {
         setTimeout(() => {
           if (!document.querySelector(".hero")) return;
-          api(chapterUrl(hsrc0, cid0, h0.chapterId)).then((d) => {
-            (d.images || []).slice(0, 2).forEach((s) => {
-              const im = new Image();
-              im.decoding = "async";
-              im.src = s;
-              if (im.decode) im.decode().catch(() => {
-              });
-            });
-          }).catch(() => {
+          api(chapterUrl(hsrc0, cid0, h0.chapterId)).then((d) => warmChapter(d.images, h0.ratio || 0)).catch(() => {
           });
         }, 800);
       }
@@ -2698,10 +2702,17 @@
     const onIntent = () => {
       userMoved = true;
     };
+    let resumePrefetched = false;
     const reapply = () => {
       if (userMoved || target <= 0) return;
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      if (max > 0) window.scrollTo(0, Math.round(target * max));
+      if (max > 0) {
+        window.scrollTo(0, Math.round(target * max));
+        if (!resumePrefetched) {
+          resumePrefetched = true;
+          preloadAhead(currentPage(window.scrollY + 10));
+        }
+      }
     };
     let layoutFrame = 0;
     function onLayoutChange() {

@@ -93,6 +93,29 @@ import { esc, sortChapters } from './text.js';
     return u;
   }
 
+  /** 把几张图拉进浏览器缓存（/img 带 immutable 长缓存，进阅读器时 <img src> 直接命中），
+   *  顺手解码，省掉滚到那一页时的主线程解码卡顿。清单本身进的是 SW 缓存。
+   *  ratio 是阅读进度：没有进度就取开头两页（手机首屏大约露一页半）；
+   *  有进度就按比例估落点页，取它前后各一张——占位比例本身有一成半误差，留点余量。 */
+  function warmChapter(images, ratio) {
+    const list = images || [];
+    if (!list.length) return;
+    let pick;
+    if (!(ratio > 0.05)) {
+      pick = list.slice(0, 2);
+    } else {
+      const at = Math.min(list.length - 1, Math.max(0, Math.round((list.length - 1) * ratio)));
+      pick = list.slice(Math.max(0, at - 1), at + 2);
+    }
+    pick.forEach((s) => {
+      if (!s) return;
+      const im = new Image();
+      im.decoding = 'async';
+      im.src = s;
+      if (im.decode) im.decode().catch(() => {});
+    });
+  }
+
   const normalize = (c) => {
     const s = c.src || 'msd'; // 'msd' 只是老条目的历史标记，已下线的源查不到 label，由调用方显示兜底
     const def = SOURCES[s] || {};
@@ -162,4 +185,4 @@ import { esc, sortChapters } from './text.js';
       '<span class="dim">这是最近一次请求的结果，源站恢复后会自动消失。</span>';
   }
 
-export { comicCache, comicStamp, COMIC_MEM_TTL, rememberComic, staleComic, api, apiPost, getComic, normalize, chapterUrl, ERR_TIP, errTip, OP_CN, FAIL_CN, loadSourceWarn };
+export { comicCache, comicStamp, COMIC_MEM_TTL, rememberComic, staleComic, api, apiPost, getComic, normalize, chapterUrl, warmChapter, ERR_TIP, errTip, OP_CN, FAIL_CN, loadSourceWarn };
