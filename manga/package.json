@@ -7,6 +7,7 @@
     "dev": "npm run build && wrangler dev --local",
     "check": "node tools/check.mjs",
     "rules": "node tools/check-rules.mjs",
+    "capture": "node tools/capture.mjs",
     "probe": "node tools/probe-source.mjs",
     "types": "tsc -p jsconfig.json",
     "test": "node --test",

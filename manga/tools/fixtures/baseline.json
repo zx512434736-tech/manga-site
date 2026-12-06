@@ -1,0 +1,67 @@
+{
+  "wmanhua-chapter.html": {
+    "rule": "wmanhua",
+    "type": "chapter",
+    "expect": {
+      "images": 100,
+      "network": false,
+      "first": "https://image4.wmanhua.com/mh/584478a5eade48b686cc0abf328bd1ab/3de2798a-a0fe-4449-808b-d1ca4874d263/1.webp",
+      "error": ""
+    }
+  },
+  "wmanhua-chapters.json": {
+    "rule": "wmanhua",
+    "type": "chaptersApi",
+    "comicId": "623",
+    "expect": {
+      "count": 444,
+      "chapters": 429,
+      "first": "预告",
+      "last": "413 幽冥晋域",
+      "noNo": 14
+    }
+  },
+  "wmanhua-comic.html": {
+    "rule": "wmanhua",
+    "type": "comic",
+    "comicId": "623",
+    "expect": {
+      "title": "星甲魂将传",
+      "chapters": 13
+    }
+  },
+  "wmanhua-recent.html": {
+    "rule": "wmanhua",
+    "type": "recent",
+    "scope": "<h2 id=\"latest-title\">[\\s\\S]*",
+    "expect": {
+      "count": 12,
+      "sample": "二人的失樂園"
+    }
+  },
+  "wmanhua-search.html": {
+    "rule": "wmanhua",
+    "type": "search",
+    "expect": {
+      "count": 24,
+      "sample": "星甲魂将传"
+    }
+  },
+  "wmh1234-comic.html": {
+    "rule": "wmh1234",
+    "type": "comic",
+    "comicId": "8942",
+    "expect": {
+      "title": "海贼王",
+      "chapters": 2556
+    }
+  },
+  "wmh1234-recent.html": {
+    "rule": "wmh1234",
+    "type": "recent",
+    "expect": {
+      "count": 20,
+      "sample": "Angel Beats! 天堂之门"
+    }
+  }
+}

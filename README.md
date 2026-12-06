@@ -102,7 +102,8 @@ npm run probe -- https://www.example.com \
 1. `src/sources.js` 加一条元数据（origin / referer / 图床白名单 / 是否可读可搜）。
    **清单全站只有这一份**，前端 import 的是同一个文件，不用再改 `src/page.html`。
 2. `src/rules.js` 加一份规则（`paths` / `comic` / `chapter` / `search` / `recent`）
-3. 抓页面快照进 `tools/fixtures/`，在 `tools/check-rules.mjs` 里加断言
+3. 抓快照并生成回归基线：`npm run capture -- <key>`（地址、请求头、样本 id 都自动推导，
+   抓完顺手更新 `tools/fixtures/baseline.json`）
 4. `npm run build && npm run check && npm run deploy`
 
 规则字段的完整说明写在 `src/rules.js` 顶部注释里。

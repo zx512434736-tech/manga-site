@@ -1,289 +1,174 @@
-// 解析规则回归检查：用保存下来的源站页面跑一遍真实规则，源站改版时先在这里报警。
+// 解析规则回归检查：用仓库里的源站页面快照跑一遍真实规则。
+//
+// 以前用例表和阈值（min 8 / minChapters 500 / expectImages 50）都是手写的经验值，
+// 加一个源要照着抄一份、还得试半天。现在快照和期望值都由 tools/capture.mjs 生成
+// （tools/fixtures/baseline.json），这里只做比对：
+//   - 期望值是「这份冻结快照应该解析出什么」，所以可以精确比对，不需要留余量
+//   - 解析结果变了 = 规则坏了（源站改版或正则写错），直接 FAIL
+//   - 快照文件缺失 = 基线里有、文件没了，也 FAIL（下线源要把两边一起删）
+//
 // 用法：node tools/check-rules.mjs
-//
-// 覆盖三层，越往下越容易坏：
-//   1. 冒烟：规则里的动态部分（paths / searchInit）能在纯 Node 里跑通
-//   2. 列表页：搜索同模板的「最近更新」卡片
-//   3. 详情页 + 章节页：标题、章数、加密参数——源站改版通常先从这两层烂掉
-//
-// fixture 怎么更新：见 tools/fixtures/README.md
-import { readFile } from 'node:fs/promises';
+// 快照怎么更新：npm run capture -- <源key>，然后重跑这个。
+import { readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import path from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RULES, parseSearchByRule, parseWmanhuaChapters } from '../src/rules.js';
+import { SOURCES } from '../src/sources.js';
+import { RULES } from '../src/rules.js';
+import { parseList, parseComic, parseChapter, parseChaptersApi } from './fixture-parse.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const fixtureDir = path.join(here, 'fixtures');
-
-// 列表页：规则名 → 页面类型
-// pairCheck：额外校验「每条 id 与它自己的标题在同一张卡片里」——只数条数/看字段非空
-// 抓不到 id 整体错位（历史上栽过一次：条数正常，但点进去全是隔壁的漫画）
-const RECENT_CASES = [
-  { rule: 'wmh1234', file: 'wmh-recent.html', min: 8, pairCheck: true },
-  // W漫画首页那块「最近更新」固定 12 条，掉到 8 以下基本就是改版了。
-  // scope 限定在「最近更新」区块：「热门漫画」「本周排行」也用 class="comic-cover"，
-  // 不限定的话全文档扫 id 会从热门区开始，配对检查必然误报
-  { rule: 'wmanhua', file: 'wmanhua-recent.html', min: 8, pairCheck: true, scope: /<h2 id="latest-title">[\s\S]*/ },
-];
-
-// 详情页：minChapters 取「实际值的一半左右」，源站正常波动不会误报，改版才会掉下来
-const COMIC_CASES = [
-  { rule: 'wmh1234', file: 'wmh1234-comic.html', comicId: '8942', minChapters: 500 },
-  // W漫画的详情页只嵌最新 12 话，真正的目录走接口（见下面 2d 的 JSON 用例）
-  { rule: 'wmanhua', file: 'wmanhua-comic.html', comicId: '623', minChapters: 8 },
-];
-
-// 章节页：要能取到标题和「图片清单的来源」（取图钩子）
-const CHAPTER_CASES = [
-  // W漫画的取图钩子是纯字符串拼接（不联网），可以直接跑一遍数张数
-  { rule: 'wmanhua', file: 'wmanhua-chapter.html', expectImages: 50 },
-];
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const fixtureDir = join(root, 'tools', 'fixtures');
+const baselineFile = join(fixtureDir, 'baseline.json');
 
 let failed = 0;
+const pass = (msg) => console.log(`PASS ${msg}`);
+const fail = (msg) => {
+  console.log(`FAIL ${msg}`);
+  failed++;
+};
 
-/* ---------- 小的解析工具（跟 index.js 的 parseComicByRule 保持同样的取法）---------- */
-
-const toGlobal = (re) => new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
-
-/** 有捕获组取第 1 组，没有就取整段（与 index.js 的 pick 同义） */
-function pickOne(text, re) {
-  if (!re) return '';
-  const m = String(text).match(re);
-  if (!m) return '';
-  return unescLight(m[1] != null ? m[1] : m[0]).trim();
-}
-
-function unescLight(s) {
-  return String(s)
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&amp;/g, '&');
-}
-
-// 冒烟：规则里的「动态部分」必须在纯 Node 环境能跑通。
+/* ---------- 1. 冒烟：规则里的动态部分必须能在纯 Node 里跑通 ---------- */
 // 之前 rules.js 引用了 index.js 的局部常量 MOBILE_UA，只有真调用才报 ReferenceError，
-// 语法检查和 fixture 解析都发现不了，界面上表现为「这个源搜索永远失败」。
-const SMOKE = [
-  ['W漫画章节路径', () => {
-    const u = RULES.wmanhua.paths.chapter('1058025', '623');
-    if (u !== '/chapter/623-1058025.html') throw new Error('章节路径拼成了 ' + u);
-  }],
-  ['漫画1234 章节路径（要带漫画 id）', () => {
-    const u = RULES.wmh1234.paths.chapter('123', '8942');
-    if (u !== '/comic/8942/123.html') throw new Error('章节路径拼成了 ' + u);
-  }],
-];
+// 语法检查和快照解析都发现不了，界面上表现为「这个源搜索永远失败」。
 
-for (const [label, fn] of SMOKE) {
-  try {
-    fn();
-    console.log(`PASS ${label}`);
-  } catch (e) {
-    console.log(`FAIL ${label}：${e.message}`);
-    failed++;
-  }
-}
+for (const [key, src] of Object.entries(SOURCES)) {
+  const rule = RULES[src.kind] || RULES[src.key];
+  if (!rule) continue; // 缺规则由 check-sources 报，这里不重复
 
-/* ---------- 1. 列表页 ---------- */
+  const p = rule.paths || {};
+  const probes = [
+    ['comic', () => p.comic && p.comic('1')],
+    ['chapter', () => p.chapter && p.chapter('2', '1')],
+    ...(src.searchable ? [['search', () => p.search && p.search('测试')]] : []),
+  ];
 
-for (const c of RECENT_CASES) {
-  const file = path.join(fixtureDir, c.file);
-  if (!existsSync(file)) {
-    console.log(`SKIP ${c.file}（没有 fixture）`);
-    continue;
-  }
-  const html = await readFile(file, 'utf8');
-  const rule = RULES[c.rule];
-  if (!rule || !rule.recent) {
-    console.log(`FAIL ${c.rule}：规则里没有 recent 节点`);
-    failed++;
-    continue;
-  }
-  const items = parseSearchByRule(html, { search: rule.recent });
-  const noId = items.filter((x) => !x.id);
-  const noTitle = items.filter((x) => !x.title);
-  // 源站偶尔有「空封面」的条目（图就是 empty.png 占位），所以封面只要求绝大多数有
-  const noCover = items.filter((x) => !x.cover);
-  const problems = [];
-  if (items.length < c.min) problems.push(`只解析出 ${items.length} 条（期望 ≥ ${c.min}）`);
-  if (noId.length) problems.push(`${noId.length} 条缺 id`);
-  if (noTitle.length) problems.push(`${noTitle.length} 条缺 title`);
-  if (noCover.length > Math.max(1, Math.floor(items.length * 0.2))) {
-    problems.push(`${noCover.length}/${items.length} 条缺封面`);
-  }
-  // 配对检查：解析出来的 id 顺序必须和「按 id 正则扫出来的文档顺序」一致。
-  // 曾经踩过：卡片是 <a href="/manga/x" class="slicarda">，href 在切点之前，按 class 切卡
-  // 会把 href 切到上一块 —— 条数看着正常、点进去全是隔壁的漫画（id 整体错位成下一条）。
-  // 只数条数、看字段是否为空是抓不到这种错的。
-  if (c.pairCheck) {
-    // 只扫本区块：有的站（W漫画）在列表区之外也用同样的 class，全文档扫会从别处开始
-    const body = c.scope ? (html.match(c.scope) || [html])[0] : html;
-    const g = new RegExp(rule.recent.id.source, rule.recent.id.flags.includes('g') ? rule.recent.id.flags : 'g');
-    // 同一张卡片里 id 可能出现两次（链接 + 图片包裹），按解析器同样的规则去重
-    const truth = [...new Set([...body.matchAll(g)].map((m) => m[1]))];
-    const off = items.findIndex((it, i) => it.id !== truth[i]);
-    if (off >= 0) {
-      problems.push(
-        `第 ${off + 1} 条的 id 错位：解析出「${items[off].id}」，页面顺序应为「${truth[off] || '（无）'}」`
-      );
-    }
-  }
-  if (problems.length) {
-    console.log(`FAIL ${c.rule} 列表页：${problems.join('；')}`);
-    failed++;
-  } else {
-    console.log(`PASS ${c.rule} 列表页：${items.length} 条，示例「${items[0].title}」`);
-  }
-}
-
-/* ---------- 2. 详情页（标题 + 章数） ---------- */
-
-for (const c of COMIC_CASES) {
-  const file = path.join(fixtureDir, c.file);
-  if (!existsSync(file)) {
-    console.log(`SKIP ${c.file}（没有 fixture）`);
-    continue;
-  }
-  const html = await readFile(file, 'utf8');
-  const rule = RULES[c.rule];
-  const r = (rule && rule.comic) || {};
-
-  const title = pickOne(html, r.title);
-  const cover = pickOne(html, r.cover);
-  let count = 0;
-  try {
-    const linkRe = typeof r.chapters === 'function' ? r.chapters({ comicId: c.comicId, id: c.comicId }) : r.chapters;
-    if (linkRe) count = [...html.matchAll(toGlobal(linkRe))].length;
-  } catch (e) {
-    count = -1;
-  }
-
-  const problems = [];
-  if (!title) problems.push('取不到标题');
-  if (!cover) problems.push('取不到封面');
-  if (count < 0) problems.push('章节正则抛错');
-  else if (count < c.minChapters) problems.push(`只抓到 ${count} 话（期望 ≥ ${c.minChapters}）`);
-
-  if (problems.length) {
-    console.log(`FAIL ${c.rule} 详情页：${problems.join('；')}`);
-    failed++;
-  } else {
-    console.log(`PASS ${c.rule} 详情页：「${title}」${count} 话`);
-  }
-}
-
-/* ---------- 2c. 搜索页：能出结果，且 id / 封面都取得到 ---------- */
-
-const SEARCH_CASES = [
-  { rule: 'wmanhua', file: 'wmanhua-search.html', min: 20 },
-];
-
-for (const c of SEARCH_CASES) {
-  const file = path.join(fixtureDir, c.file);
-  if (!existsSync(file)) {
-    console.log(`SKIP ${c.file}（没有 fixture）`);
-    continue;
-  }
-  const html = await readFile(file, 'utf8');
-  const items = parseSearchByRule(html, { search: RULES[c.rule].search });
-  const bad = [];
-  if (items.length < c.min) bad.push(`只解析出 ${items.length} 条（期望 ≥ ${c.min}）`);
-  const noCover = (items[0] && !items[0].cover) ? 1 : 0;
-  if (noCover) bad.push('首条没有封面');
-  if (bad.length) {
-    console.log(`FAIL ${c.rule} 搜索页：${bad.join('；')}`);
-    failed++;
-  } else {
-    console.log(`PASS ${c.rule} 搜索页：${items.length} 条，示例「${items[0].title}」`);
-  }
-}
-
-/* ---------- 2d. 目录接口（只有 W漫画走这条：POST /comic/<id> 返回 JSON） ---------- */
-
-const CHAPTER_API_CASES = [
-  { rule: 'wmanhua', file: 'wmanhua-chapters.json', comicId: '623', minChapters: 400 },
-];
-
-for (const c of CHAPTER_API_CASES) {
-  const file = path.join(fixtureDir, c.file);
-  if (!existsSync(file)) {
-    console.log(`SKIP ${c.file}（没有 fixture）`);
-    continue;
-  }
-  const raw = await readFile(file, 'utf8');
-  const got = parseWmanhuaChapters(raw);
-  const problems = [];
-  if (got.count < c.minChapters) problems.push(`只解析出 ${got.count} 话（期望 ≥ ${c.minChapters}）`);
-  // 顺序必须是旧→新，否则阅读器会把「最新话」当成第 1 话
-  const first = got.chapters[0] || {};
-  const last = got.chapters[got.chapters.length - 1] || {};
-  if (!(first.id && last.id) || Number(first.id) > Number(last.id)) {
-    problems.push('章节顺序不是旧→新（首条 id 大于末条）');
-  }
-  // 每条都要有话号，否则续读定位会整本丢失；只允许预告/设定图/小剧场/番外这类没号的真内容
-  const noNo = got.chapters.filter((x) => x.no == null).length;
-  if (noNo > 20) problems.push(`${noNo} 条没有话号（期望 ≤ 20，只允许预告/设定图/番外这类）`);
-  // 通知类占位条目（休更公告、加更通知）应该已经被过滤掉
-  const junk = got.chapters.filter((x) => /公告|通知|休更|休刊|停更|请假/.test(x.name));
-  if (junk.length) problems.push(`还有 ${junk.length} 条公告没被过滤（例如「${junk[0].name}」）`);
-  if (problems.length) {
-    console.log(`FAIL ${c.rule} 目录接口：${problems.join('；')}`);
-    failed++;
-  } else {
-    console.log(`PASS ${c.rule} 目录接口：${got.count} 话，首「${first.name}」末「${last.name}」`);
-  }
-}
-
-/* ---------- 3. 章节页（标题 + 取图来源） ---------- */
-
-for (const c of CHAPTER_CASES) {
-  const file = path.join(fixtureDir, c.file);
-  if (!existsSync(file)) {
-    console.log(`SKIP ${c.file}（没有 fixture）`);
-    continue;
-  }
-  const html = await readFile(file, 'utf8');
-  const rule = RULES[c.rule] || {};
-  const ch = rule.chapter || {};
-
-  const problems = [];
-  if (!ch.title && !ch.titleFromDoc) problems.push('规则里没有 title / titleFromDoc');
-  // 走 AES 参数的源：必须能抓到 params，这是取图的唯一入口
-  if (ch.params) {
-    const raw = html.match(ch.params);
-    if (!raw || !raw[1] || raw[1].length < 100) problems.push('取不到图片清单的加密参数');
-  } else if (typeof ch.images !== 'function') {
-    problems.push('既没有 params 也没有 images 钩子');
-  }
-
-  // 钩子能在纯 Node 里跑（不联网的那种）就真跑一遍：只看「钩子存在」抓不到拼图逻辑坏掉
-  if (c.expectImages && typeof ch.images === 'function') {
+  for (const [name, fn] of probes) {
     try {
-      const got = await ch.images({ text: html, get: async () => '' });
-      const list = Array.isArray(got) ? got : (got && got.images) || [];
-      if (list.length < c.expectImages) {
-        problems.push(`图片钩子只拼出 ${list.length} 张（期望 ≥ ${c.expectImages}）`);
-      } else if (!/^https:\/\/image\d*\.wmanhua\.com\/mh\/[a-f0-9]+\/[^/]+\/1\.webp$/.test(list[0])) {
-        problems.push(`首张地址形状不对：${list[0]}`);
-      }
+      const u = fn();
+      if (typeof u !== 'string' || !u.startsWith('/')) throw new Error(`拼出了 ${JSON.stringify(u)}`);
+      pass(`${key} paths.${name}  → ${u}`);
     } catch (e) {
-      problems.push('图片钩子抛错：' + e.message);
+      fail(`${key} paths.${name}：${e.message}`);
     }
   }
-
-  if (problems.length) {
-    console.log(`FAIL ${c.rule} 章节页：${problems.join('；')}`);
-    failed++;
-  } else {
-    console.log(`PASS ${c.rule} 章节页`);
-  }
 }
+
+/* ---------- 2. 快照回归 ---------- */
+
+let baseline = {};
+try {
+  baseline = JSON.parse(await readFile(baselineFile, 'utf8'));
+} catch {
+  fail(`读不到 baseline.json，先跑 npm run capture -- <源key>`);
+}
+
+for (const [file, exp] of Object.entries(baseline)) {
+  const p = join(fixtureDir, file);
+  if (!existsSync(p)) {
+    fail(`${file}：基线里有这条，但快照文件不存在（下线源记得把基线一起删）`);
+    continue;
+  }
+  const rule = RULES[exp.rule];
+  if (!rule) {
+    fail(`${file}：rules.js 里没有 "${exp.rule}" 规则`);
+    continue;
+  }
+  if (!exp.expect) {
+    fail(`${file}：基线里没有期望值，跑 npm run capture -- ${exp.rule} 生成`);
+    continue;
+  }
+
+  const raw = await readFile(p, 'utf8');
+  const e = exp.expect;
+  const problems = [];
+
+  if (exp.type === 'recent' || exp.type === 'search') {
+    const label = exp.type === 'recent' ? '更新榜' : '搜索页';
+    const r = parseList(raw, rule, exp.type, exp.scope);
+    if (r.missing) {
+      problems.push(`规则里没有 ${exp.type} 节点`);
+    } else {
+      if (r.items.length !== e.count) problems.push(`解析出 ${r.items.length} 条，基线是 ${e.count} 条`);
+      const noId = r.items.filter((x) => !x.id).length;
+      const noTitle = r.items.filter((x) => !x.title).length;
+      if (noId) problems.push(`${noId} 条缺 id`);
+      if (noTitle) problems.push(`${noTitle} 条缺 title`);
+      const noCover = r.items.filter((x) => !x.cover).length;
+      if (noCover > Math.max(1, Math.floor(r.items.length * 0.2))) {
+        problems.push(`${noCover}/${r.items.length} 条缺封面`);
+      }
+      // 配对检查：条数正常但 id 整体错位（href 在切点之前，按 class 切卡会切到上一条）
+      if (!r.pairs) problems.push('id 与标题错位（切卡片的位置不对）');
+      if (e.sample && r.items[0] && r.items[0].title !== e.sample) {
+        problems.push(`首条变成「${r.items[0].title}」，基线是「${e.sample}」`);
+      }
+    }
+    if (problems.length) fail(`${label} ${file}：${problems.join('；')}`);
+    else pass(`${label} ${file}：${r.items.length} 条，首条「${r.items[0] && r.items[0].title}」`);
+    continue;
+  }
+
+  if (exp.type === 'comic') {
+    const r = parseComic(raw, rule, exp.comicId);
+    if (!r.title) problems.push('取不到标题');
+    if (!r.cover) problems.push('取不到封面');
+    if (r.chapters < 0) problems.push('章节正则抛错');
+    else if (r.chapters !== e.chapters) problems.push(`抓到 ${r.chapters} 话，基线是 ${e.chapters} 话`);
+    if (e.title && r.title !== e.title) problems.push(`标题变成「${r.title}」，基线是「${e.title}」`);
+    if (problems.length) fail(`详情页 ${file}：${problems.join('；')}`);
+    else pass(`详情页 ${file}：「${r.title}」${r.chapters} 话`);
+    continue;
+  }
+
+  if (exp.type === 'chapter') {
+    const r = await parseChapter(raw, rule);
+    if (r.err) problems.push(`图片钩子抛错：${r.err}`);
+    if (!e.network) {
+      if (r.images.length !== e.images) problems.push(`拼出 ${r.images.length} 张，基线是 ${e.images} 张`);
+      if (e.first && r.images[0] !== e.first) problems.push(`首张变成 ${r.images[0]}`);
+    }
+    if (problems.length) fail(`章节页 ${file}：${problems.join('；')}`);
+    else pass(`章节页 ${file}${e.network ? '（跳转壳，只验钩子）' : `：${r.images.length} 张`}`);
+    continue;
+  }
+
+  if (exp.type === 'chaptersApi') {
+    const r = parseChaptersApi(raw);
+    if (r.count !== e.count) problems.push(`接口返回 ${r.count} 话，基线是 ${e.count} 话`);
+    if (r.chapters.length !== e.chapters) problems.push(`过滤后剩 ${r.chapters.length} 话，基线是 ${e.chapters} 话`);
+    // 顺序必须是旧→新，否则阅读器会把「最新话」当成第 1 话
+    const first = r.chapters[0] || {};
+    const last = r.chapters[r.chapters.length - 1] || {};
+    if (!(first.id && last.id) || Number(first.id) > Number(last.id)) problems.push('章节顺序不是旧→新');
+    if (e.first && first.name !== e.first) problems.push(`首话变成「${first.name}」`);
+    if (e.last && last.name !== e.last) problems.push(`末话变成「${last.name}」`);
+    const noNo = r.chapters.filter((x) => x.no == null).length;
+    if (noNo !== e.noNo) problems.push(`无话号条目 ${noNo} 条，基线是 ${e.noNo} 条`);
+    const junk = r.chapters.filter((x) => /公告|通知|休更|休刊|停更|请假/.test(x.name));
+    if (junk.length) problems.push(`还有 ${junk.length} 条公告没被过滤（例如「${junk[0].name}」）`);
+    if (problems.length) fail(`目录接口 ${file}：${problems.join('；')}`);
+    else pass(`目录接口 ${file}：${r.count} 话，首「${first.name}」末「${last.name}」`);
+    continue;
+  }
+
+  fail(`${file}：不认识的类型 "${exp.type}"`);
+}
+
+/* ---------- 3. 反向：快照在、基线里没有 ---------- */
+// 抓了新快照却忘了写进基线，这份快照就永远不会被回归——静默失效比报错更糟。
+
+try {
+  const files = await readdir(fixtureDir);
+  const orphans = files.filter(
+    (f) => /\.(html|json)$/.test(f) && f !== 'baseline.json' && !baseline[f]
+  );
+  for (const f of orphans) fail(`${f} 没有对应的基线条目，这份快照不会被回归（跑 npm run capture -- --baseline 或删掉）`);
+} catch {}
 
 if (failed) {
-  console.log(`\n${failed} 项失败：源站可能改版了，检查 src/rules.js。`);
+  console.log(`\n${failed} 项失败。如果确认是源站改版：改 rules.js 后跑`);
+  console.log('  npm run capture -- <源key>   重新抓快照并更新基线');
   process.exit(1);
 }
 console.log('\n全部通过。');

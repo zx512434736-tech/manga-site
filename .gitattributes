@@ -6,3 +6,6 @@
 
 # 大块文本不做 diff 统计
 manga/tools/fixtures/* -diff
+# 但基线和说明是人工维护的，改动要能在 review 里看见
+manga/tools/fixtures/baseline.json diff
+manga/tools/fixtures/README.md diff

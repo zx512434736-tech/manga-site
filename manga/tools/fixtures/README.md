@@ -1,56 +1,64 @@
 # fixtures：源站页面快照
 
-这些 HTML 是「某一刻的真实源站页面」，`tools/check-rules.mjs` 用它们跑真实规则。
-用途：源站改版时**在本地先报警**，而不是等用户点进去发现一片空白。
+这些文件是「某一刻的真实源站页面」，`tools/check-rules.mjs` 用它们跑真实规则。
+用途：源站改版或规则写错时**在本地先报警**，而不是等用户点进去发现一片空白。
 
-| 文件 | 对应 | 断言内容 |
+## 命名约定
+
+```
+{源key}-{类型}.{扩展名}
+```
+
+| 文件 | 类型 | 断言内容 |
 |---|---|---|
-| `wmh-recent.html` / `wmanhua-recent.html` | 最近更新列表页 | 条数 ≥ 8、id / 标题 / 封面基本完整 |
-| `wmh1234-comic.html` | 详情页（海贼王，2556 条） | 标题、封面、章数 ≥ 500 |
-| `wmanhua-comic.html` | 详情页（星甲魂将传，只嵌最新 12 话） | 标题、封面、目录区还在（≥ 8 条） |
-| `wmanhua-chapters.json` | 目录接口 `POST /comic/623` 的返回 | 444 话、旧→新有序、公告已过滤 |
-| `wmanhua-search.html` | 搜索页（星甲） | 24 条、首条有封面 |
-| `wmanhua-chapter.html` | 章节页 | 明文拼出 100 张 `image4.wmanhua.com/.../N.webp`（且首张地址形状正确） |
+| `<src>-recent.html` | `recent` | 更新榜条数、id / 标题 / 封面完整、id 与标题不错位 |
+| `<src>-comic.html` | `comic` | 标题、封面、章节链接数 |
+| `<src>-chapter.html` | `chapter` | 图片钩子拼出的张数（跳转壳只验钩子不抛错） |
+| `<src>-search.html` | `search` | 搜索条数、字段完整 |
+| `<src>-chapters.json` | `chaptersApi` | 目录接口话数、旧→新顺序、公告已过滤、无话号条目数 |
 
-## 怎么更新（源站改版后）
+`baseline.json` 存每份快照的**期望值**，是精确比对而不是「≥ 某个阈值」：
+快照是冻结的，同一份 HTML 用同一套规则解析出的数字必须恒定。
+数字变了，说明规则坏了或源站改版了。
 
-规则改完、或者源站页面变了，重新抓一份就行。**用 curl 带上源站的 UA 和 Referer**：
+## 怎么更新
+
+不用手写 curl 了，一条命令按规则推导地址和请求头：
 
 ```bash
-UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-
-# W漫画详情页 / 章节页 / 首页更新榜 / 搜索页
-curl -sL -A "$UA" -H 'Referer: https://www.wmanhua.com/' \
-  'https://www.wmanhua.com/comic/623.html' -o wmanhua-comic.html
-curl -sL -A "$UA" -H 'Referer: https://www.wmanhua.com/' \
-  'https://www.wmanhua.com/chapter/623-1058025.html' -o wmanhua-chapter.html
-curl -sL -A "$UA" 'https://www.wmanhua.com/' -o wmanhua-recent.html
-curl -sL -A "$UA" 'https://www.wmanhua.com/search?query=%E6%98%9F%E7%94%B2' -o wmanhua-search.html
+cd manga
+npm run capture -- wmanhua          # 抓一个源
+npm run capture -- all              # 抓全部在线源
 ```
 
-漫画1234 用移动端 UA，详情页地址带 `.html`：
+样本 id 默认从更新榜里挑（抓 4 本、选章节最多的一本，避免拿到只有两三话的新书）。
+认错了就手动指定：
 
 ```bash
-curl -sL -A 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' \
-  -H 'Referer: https://m.wmh1234.com/' 'https://m.wmh1234.com/comic/8942.html' -o wmh1234-comic.html
+npm run capture -- wmanhua --comic 623 --chapter 1058025 --q 星甲
+npm run capture -- wmanhua --only recent,comic     # 只抓其中几类
 ```
 
-抓完跑一遍：
+抓完会同时更新 `baseline.json`。**解析结果为 0 的页面不会被写成基线**——
+否则「规则坏了 → 解析 0 条 → 基线写 0 → 回归永远通过」，等于把故障固化成正确。
+
+只改了规则、想按现有快照重算期望值（不联网）：
 
 ```bash
-cd manga && npm run rules
+npm run capture -- --baseline
 ```
 
-W漫画的目录接口不是 GET 页面，要单独存一份 JSON：
+然后跑回归：
 
 ```bash
-curl -s -X POST -A "$UA" -H 'Referer: https://www.wmanhua.com/' \
-  'https://www.wmanhua.com/comic/623' -o wmanhua-chapters.json
+npm run rules
 ```
 
 ## 注意
 
-- fixture 里**不含任何密钥**：站点令牌在 `.dev.vars` / `wrangler secret` 里，页面快照里只有公开 HTML。
+- 快照里**不含任何密钥**：站点令牌在 `.dev.vars` / `wrangler secret` 里，页面快照里只有公开 HTML。
 - 文件别太大：详情页动辄 300KB，是因为源站把整份目录都放在 HTML 里；这属于正常大小。
-- 源下线后，对应的 fixture 一起删掉，别留着让检查工具给「已经不通的源」发 PASS。
-  （漫士多 / 异次元 / 包子漫画的快照就是这么删的。）
+- 源下线后，**快照文件和 baseline.json 里的条目要一起删**，别留着让检查工具给
+  「已经不通的源」发 PASS。少删哪一边 `npm run rules` 都会报出来。
+- 需要特殊请求头的源（`searchInit`、POST 搜索）脚本可能抓不到，那就退回手写 curl，
+  把文件按上面的命名规则存进来，再跑 `npm run capture -- --baseline` 补期望值。
