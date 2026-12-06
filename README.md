@@ -4,7 +4,7 @@
 浏览器打开就是书架，追更、阅读进度全在本地 localStorage。
 
 - 线上：Cloudflare Worker（单文件 Worker + 单页 PWA）
-- 源：漫士多 / 异次元 / 漫画1234（解析规则驱动，加源只写正则）
+- 源：漫画1234 / W漫画（解析规则驱动，加源只写正则）
 - 成本：Workers 免费额度内，无 R2 / 无 D1 / 无数据库
 
 ---
@@ -15,13 +15,20 @@
 manga/                     ← 实际部署的 Worker 项目
   src/index.js             Worker 后端：鉴权、源请求、解析、图片代理、Cron
   src/rules.js             解析规则表（源站改版只改这里）
-  src/chapters.js          章号解析 / 目录清洗（纯函数，三个源共用）
+  src/sources.js           源清单（全站唯一一份，前后端共用）
+  src/chapters.js          章号解析 / 目录清洗（纯函数，各源共用）
+  src/titles.js            标题归一 / 话号排序 / 跨源同名聚类（纯函数）
   src/sync.js              书架同步文档的清洗 / 合并 / 比较（纯函数）
+  src/cache.js             目录 / 章节的响应缓存 + 过期后台刷新
+  src/chstore.js           章节图片清单的 KV 留存（30 天）
   src/ua.js                请求源站用的 UA（index / rules 共用）
-  src/page.html            单文件前端（内联 CSS/JS，hash 路由，PWA）
+  src/web/*.js             前端源码（17 个 ES 模块，模块地图见 docs/NOTES.md）
+  src/web/index.template.html  前端模板（HTML + CSS + __APP_JS__ 占位）
+  src/page.html            前端**构建产物**（npm run build 生成，不要手改）
   src/sw.txt               Service Worker（壳缓存 + 接口 SWR）
   test/                    node:test 单测（npm test）
-  tools/check.mjs          语法 + 规则自检（npm run check）
+  tools/build-page.mjs     esbuild 打包 src/web → src/page.html
+  tools/check.mjs          语法 + 规则 + 产物新鲜度自检（npm run check）
   tools/check-rules.mjs    用真实页面快照跑解析规则
   tools/fixtures/          源站页面快照 + 更新方法（见该目录 README）
   relay/relay.py           自建搜索中转（绕开 CF 出口被源站封禁，可选）
@@ -37,10 +44,16 @@ docs/NOTES.md              架构决策、踩坑清单、七步优化演进记�
 
 ## 本地开发
 
+**改前端之前先看这条**：`src/page.html` 是构建产物，源码在 `src/web/*.js`。
+直接编辑 `page.html` 会在下次 `npm run build` 时被整段覆盖（`npm run check` 也会因为
+「产物与源码不一致」直接 FAIL）。
+
 ```bash
 cd manga
-cp .dev.vars.example .dev.vars     # 填 SITE_TOKEN / AES_KEY_HEX
-npx wrangler dev --port 8799
+npm ci                             # 首次：装 esbuild / typescript
+npm run build                      # 改完 src/web/ 必须跑，否则线上跑的还是旧页面
+cp .dev.vars.example .dev.vars     # 填 SITE_TOKEN
+npx wrangler dev --port 8799       # 等价于 npm run dev（= build + wrangler dev --local）
 # 打开 http://127.0.0.1:8799/ ，在页面上输入 SITE_TOKEN（旧的 /?t=令牌 仍然兼容）
 ```
 
@@ -48,9 +61,9 @@ npx wrangler dev --port 8799
 
 ```bash
 cd manga
-npm run check     # 语法 + 规则冒烟
+npm run check     # 语法 + 规则冒烟 + 产物新鲜度 + 源码 LF
 npm run rules     # 用 fixtures 跑真实解析
-npm test          # 章号解析 / 目录清洗 / 同步合并的单测
+npm test          # 章号解析 / 目录清洗 / 同步合并 / 标题聚类的单测（88 项）
 ```
 
 ## 部署
@@ -141,5 +154,5 @@ npm run probe -- https://www.example.com \
 
 ## 状态
 
-- 已验证：搜索（三源聚合）、目录、章节、图片代理、更新角标、换源、离线壳
+- 已验证：搜索（两源聚合，同名作品跨源相邻）、目录、章节、图片代理、更新角标、换源、离线壳
 - 已知风险：源站改版 → 跑 `npm run rules` 会先报警；源站封 CF 出口 → 换源或走 relay
