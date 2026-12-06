@@ -23,10 +23,10 @@ import PAGE from './page.html';
 import SW from './sw.txt';
 // iOS 加到主屏用的是 PNG（不认 SVG），这张是从 ICON 那张 SVG 渲染出来的 180×180
 import ICON180 from './icon-180.png';
-import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
-// UA 放在共享模块里：rules.js 的 searchInit 也要用（详见 ua.js 顶部注释）
+import { RULES, escapeRe, unesc, pick, parseSearchByRule, parseWmanhuaChapters } from './rules.js';
+// UA 放在共享模块里：规则文件（rules.js）里的钩子也可能要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
-import { cleanChapters, makeNumberer } from './chapters.js';
+import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
 import { makeSyncTools } from './sync.js';
 import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
 
@@ -88,30 +88,9 @@ ${err ? `<p class="err">${err}</p>` : ''}
  * imgHosts 是这个源的图床域名（后缀匹配，子域名自动放行）
  */
 const SOURCES = {
-  msd: {
-    key: 'msd',
-    label: '漫士多',
-    kind: 'msd',
-    origin: 'https://manshiduo.org',
-    referer: 'https://manshiduo.org/',
-    imgHosts: ['baipiaoguai.org'],
-    readable: true,
-    searchable: true,
-  },
-  // 异次元：搜索接口按 IP 封了 Cloudflare 出口（换 UA / 改 POST 都没用，实测只回 32 字节「搜索繁忙」），
-  // 但目录、章节、图片从 CF 出口都正常。所以搜索改走自建 relay（relay/relay.py，跑在自有服务器上），
-  // relay 不可用时自动回落到直连。
-  ycymh: {
-    key: 'ycymh',
-    label: '异次元',
-    kind: 'ycymh',
-    origin: 'https://www.ycymh.com',
-    referer: 'https://www.ycymh.com/',
-    imgHosts: ['baipiaoguai.org'],
-    readable: true,
-    searchable: true,
-    relay: true,
-  },
+  // 漫士多（msd）、异次元（ycymh）已于 2026-12-06 下线：两家源站从住宅网络和 Cloudflare 边缘
+  // 两边都连不上（TCP 层超时 / 拒绝连接，不是封 CF 出口），目录和图片全废，relay 也绕不过去。
+  // 想恢复要确认源站本身回过头来，再补 SOURCES + rules.js 规则 + page.html 镜像三处。
 
   // 图库（tuku）、MangaBZ、漫画狗（dgm）都已下线，解析规则也一并删掉了：
   // 留着只会让 check 工具去验证已经不通的源，给人「一切正常」的错觉。
@@ -127,11 +106,33 @@ const SOURCES = {
     readable: true,
     searchable: true,
   },
+  // W漫画：日更上千话的国漫站，也有少量日漫。目录全量不在详情页里
+  // （页面只嵌最新 12 话），要走 POST /comic/<id> 拿 JSON；章节图是明文拼的 CDN 地址，
+  // 图床既不要 Referer 也不挑 UA，是这几个源里取图条件最宽的。
+  wmanhua: {
+    key: 'wmanhua',
+    label: 'W漫画',
+    kind: 'wmanhua',
+    origin: 'https://www.wmanhua.com',
+    referer: 'https://www.wmanhua.com/',
+    // 封面和章节图都在 image1~image4.wmanhua.com，后缀匹配即可
+    imgHosts: ['wmanhua.com'],
+    readable: true,
+    searchable: true,
+  },
+  // 包子漫画（kukuc，cn.kukuc.co）已于 2026-12-06 下线：老章节虽是明文图链、无水印、
+  // 永久有效，但源站把最新章节锁在自家 App 里（网页只回一张二维码推广图），永远慢一话，
+  // 当不了主力源。留着只会让人点最新话就碰一堵墙。想恢复在 SOURCES 补回这一段即可。
   // 漫画狗（dgm）已移除：站方对绝大多数章节图直接返回 500，能读的只有极少数老作品，
   // 留着只会让人点进去满屏「这张没取到」。想恢复就在 SOURCES 和 page.html 各补一行。
+  // G站（godamh，包子系换皮站）已移除：更新比别的源慢一截，列表长期停在几天前的量，
+  // 追更体验不如现有三源。想恢复要把这份改动整个反向做一遍（章节表/图片走 v2 接口 + 浏览器解码）。
 };
 
-const DEFAULT_SRC = 'msd';
+// 多设备同步：历史文档里没写源的旧条目已经无法判定来源（以前默认是漫士多，已下线）。
+// 这里用一个「一定不认识」的占位符，让 cleanSyncDoc 把它们丢掉——
+// 宁可少同步一条，也不能错记成别的源（各源 ID 体系不同，记错了点进去就是另一本书）。
+const DEFAULT_SRC = 'unknown';
 
 // 同步文档的清洗/合并规则放在 sync.js，这里把「认识的源」注入进去
 const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
@@ -190,7 +191,7 @@ async function computeCacheTag() {
   rulesShape(RULES, 'rules', parts);
   const buf = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`f${CACHE_FORMAT}\n${parts.join('\n')}`)
+    new TextEncoder().encode(`f${CACHE_FORMAT}\n${PARSER_SIG}\n${parts.join('\n')}`)
   );
   const hash = [...new Uint8Array(buf)].slice(0, 4).map((b) => b.toString(16).padStart(2, '0')).join('');
   return `f${CACHE_FORMAT}-${hash}`;
@@ -234,10 +235,12 @@ const SEC_HEADERS = {
 
 /** 页面专用 CSP：整站没有外链资源，全部收在本源内。
  *  style/script 需要 unsafe-inline（页面是单文件内联写法，暂无构建步骤）；
+ *  img-src 额外放 blob:——书架分享图是 canvas.toBlob 出来的，预览必须用 blob URL，
+ *  不然会被拦成空白图（blob: 只能由本站脚本创建，不引入外部来源）。
  *  frame-ancestors/base-uri/form-action 收紧，防止被别站嵌框或改 base。 */
 const PAGE_CSP =
   "default-src 'self'; " +
-  "img-src 'self' data:; " +
+  "img-src 'self' data: blob:; " +
   "style-src 'self' 'unsafe-inline'; " +
   "script-src 'self' 'unsafe-inline'; " +
   "connect-src 'self'; " +
@@ -248,7 +251,11 @@ const PAGE_CSP =
 
 /* 上游请求超时：源站/图床卡住时，别把整个请求拖到 Workers 的 30 秒上限 */
 const SOURCE_TIMEOUT = 12000; // 目录 / 章节 / 更新榜
-const SEARCH_TIMEOUT = 8000; // 聚合搜索：慢源不能拖累其它源的结果
+// 聚合搜索：各源并发、各自超时，慢源不影响别的源返回。
+// 曾经是 8s，但漫画1234 在晚高峰会抖到 8~20s（首页甚至整分钟不回），
+// 8s 会把本来能成的请求砍掉，搜索直接一片红。放到 12s 与目录页一致，
+// 仍远低于 Workers 30s 的墙钟上限。
+const SEARCH_TIMEOUT = 12000;
 const IMAGE_TIMEOUT = 15000; // 图片（图床偶尔很慢，给宽一点）
 
 /** 带超时的 fetch。超时会抛 err.timeout = true，上层据此区分「超时」和「连不上」 */
@@ -315,13 +322,6 @@ function html(body, status = 200, extra = {}) {
       ...extra,
     },
   });
-}
-
-function hexToBytes(hex) {
-  const clean = hex.replace(/[^0-9a-f]/gi, '');
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
-  return out;
 }
 
 /* ---------- 鉴权 ----------
@@ -484,7 +484,7 @@ const comicPath = (src, id) => pathsOf(src).comic(id);
 const chapterPath = (src, id, comicId) => pathsOf(src).chapter(id, comicId);
 const searchPath = (src, q) => pathsOf(src).search(q);
 
-/** 搜索请求参数：普通站是 GET（undefined）；异次元必须 POST + 移动端 UA */
+/** 搜索请求参数：普通站是 GET（返回 undefined）；写了 searchInit 的源走它给的方法和参数 */
 function searchRequest(src, q) {
   const p = pathsOf(src);
   return p.searchInit ? p.searchInit(q) : undefined;
@@ -633,105 +633,34 @@ function parseComicByRule(text, rule, opts = {}) {
 
 const parseComic = (src, text, id) => parseComicByRule(text, getRule(src), { comicId: id });
 
-const parseSearch = (src, text) => parseSearchByRule(text, getRule(src));
-
-/** 找到标记文字之前最近的一个章节链接（用来取上一章/下一章）
- *  漫士多：/chapter/<id>.html；异次元：/chapter/<漫画id>/<id>.html */
-function linkBefore(text, marker) {
-  const i = text.indexOf(marker);
-  if (i < 0) return null;
-  const seg = text.slice(0, i);
-  const all = [...seg.matchAll(/href="\/chapter\/(?:[A-Za-z0-9]+\/)?([A-Za-z0-9]+)\.html"/g)];
-  return all.length ? all[all.length - 1][1] : null;
-}
-
-/** 规则驱动的章节页解析：标题、加密参数、上一章/下一章 */
-function parseChapterByRule(text, rule) {
-  const c = rule.chapter || {};
-
-  const title = unesc(pick(text, c.title));
-
-  // 页面里的 JS 字符串带 \/ 和 \u002b 转义，JSON.parse 正好能处理这两种
-  let params = null;
-  const raw = c.params ? text.match(c.params) : null;
-  if (raw) {
-    try {
-      params = JSON.parse('"' + raw[1].replace(/"/g, '\\"') + '"');
-    } catch {
-      params = null; // 参数被源站改坏了，交给上层报 no_params，而不是 500
-    }
+/**
+ * W漫画的目录：详情页只嵌了最新 12 话，全量要再 POST 一次 /comic/<id>（返回 JSON）。
+ * 接口失败就整条失败，**不降级成那 12 条**——否则用户会以为这本书只有 12 话，
+ * 比报错更糟。标题/作者/封面仍然从详情页取。
+ */
+async function parseWmanhuaComic(src, text, id) {
+  const rule = getRule(src);
+  const res = await fetchSourceSafe(src, rule.paths.chaptersApi(id), { method: 'POST' });
+  if (!res.ok) {
+    const err = new Error(`章节接口 HTTP ${res.status}`);
+    err.fail = sourceFailure(src, res.status);
+    throw err;
   }
-
-  // 有的站没有 <span id="title">，标题只能从 <title> 里截：
-  // 卷四 17 见众生_传武漫画在线阅读 - 异次元漫画
-  let fallback = '';
-  if (!title && c.titleFromDoc) {
-    const docTitle = (text.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '';
-    fallback = unesc(docTitle.split('_')[0].split(/\s+-\s+/)[0] || '').trim();
-  }
-
+  const got = parseWmanhuaChapters(await res.text());
+  // 详情页只用来取标题/作者/封面，chapters 传 null 免得白解析那 12 条
+  const meta = parseComicByRule(text, { ...rule, comic: { ...rule.comic, chapters: null } }, { comicId: id });
+  const chapters = got.chapters;
   return {
-    title: title || fallback,
-    params,
-    prev: c.prev ? linkBefore(text, c.prev) : null,
-    next: c.next ? linkBefore(text, c.next) : null,
+    ...meta,
+    chapters,
+    total: chapters.length,
+    rawCount: got.count,
+    // 接口是旧→新，最后一话就是最新话
+    latest: chapters.length ? chapters[chapters.length - 1].name : meta.latest,
   };
 }
 
-const parseChapter = (src, text) => parseChapterByRule(text, getRule(src));
-
-/* ---------- 解析：异次元（zhuimh 模板，与漫士多同一族） ---------- */
-
-// 目录页解析已并入通用执行器：ycymh 的差异全部写在 RULES.ycymh 里
-// （章节正则需要漫画 id → chapters 写成函数；卷号要换算 → numberer: 'ycymhVol'）。
-
-/**
- * 读一话。同一章号在源站常有多份重复上传（有的副本是死链、或页面没有 params），
- * 所以按「主 id → alt 候选」逐个试，第一个能解出图片的就用。
- */
-async function ycymhChapter(src, comicId, chapterId, alts, env) {
-  const started = Date.now();
-  for (const cid of [chapterId, ...(alts || [])].slice(0, 3)) {
-    // 最多试三份副本：每份 8 秒、整体 20 秒封顶，别让阅读页转半分钟
-    if (Date.now() - started > 20000) break;
-    let res;
-    try {
-      res = await fetchSource(src, chapterPath(src, cid, comicId), { timeout: 8000 });
-    } catch {
-      continue;
-    }
-    if (!res.ok) continue;
-    const meta = parseChapter(src, await res.text());
-    if (!meta.params) continue;
-    try {
-      const payload = await decryptParams(meta.params, env.AES_KEY_HEX);
-      const images = (payload.images || []).filter((u) => /^https?:\/\//i.test(u));
-      if (images.length) return { id: cid, title: meta.title, images, usedAlt: cid !== chapterId };
-    } catch {
-      /* 这一份坏了，试下一份 */
-    }
-  }
-  return null;
-}
-
-/* ---------- 解密图片清单（漫士多 / 异次元共用） ---------- */
-
-async function decryptParams(b64, keyHex) {
-  const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
-  const raw = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
-
-  // 载荷结构：前 16 字节 = IV，之后 = 密文
-  const iv = raw.subarray(0, 16);
-  const ct = raw.subarray(16);
-
-  const key = await crypto.subtle.importKey('raw', hexToBytes(keyHex), { name: 'AES-CBC' }, false, [
-    'decrypt',
-  ]);
-  // AES-CBC + PKCS7：WebCrypto 会自动去掉填充，不需要自己处理
-  const plain = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, ct);
-  return JSON.parse(new TextDecoder().decode(plain));
-}
+const parseSearch = (src, text) => parseSearchByRule(text, getRule(src));
 
 /* ---------- 图片代理 ---------- */
 
@@ -746,29 +675,34 @@ function hostAllowed(target, env) {
   return list.some((h) => host === h || host.endsWith('.' + h));
 }
 
-/** 图片 CDN 属于哪个源，就用那个源的 Referer（防盗链是逐站校验的）
- *  baipiaoguai.org 是漫士多和异次元共用的图床，两家域名的 Referer 都放行（实测都是 200），
- *  所以这里取到第一个匹配的源（漫士多）不会互相打架。
- *  返回空字符串表示「故意不带 Referer」，给以后可能出现的「带 Referer 反而给占位图」的图床留口子。 */
+/** 图片 CDN 属于哪个源，就用那个源的 Referer（防盗链是逐站校验的）。
+ *  返回空字符串表示「故意不带 Referer」，给以后可能出现的「带 Referer 反而给占位图」的图床留口子；
+ *  ALLOWED_IMG_HOSTS 里那些不属于任何源的额外主机会落到这条兜底上。 */
 function refererFor(target, env) {
   const host = target.hostname.toLowerCase();
   for (const s of Object.values(SOURCES)) {
     if (s.imgHosts.some((h) => host === h || host.endsWith('.' + h))) return s.referer ?? '';
   }
-  return env.IMG_REFERER || 'https://manshiduo.org/';
+  return env.IMG_REFERER || '';
 }
 
 /** 图片缓存键版本：只跟缓存格式走，不随解析规则刷新（否则改一次规则全部图重下） */
 const IMG_CACHE_VER = `i${CACHE_FORMAT}`;
 
-/** 图片请求头：Referer 按源的策略给，空字符串表示故意不带（见 refererFor） */
-function imgHeaders(target, env) {
+/** 页面里的 __PSIG__ 换成当前解析指纹：前端据此判断「浏览器里那批目录缓存是不是上一版解析的」。
+ *  页面本身是 no-store、每次网络取，所以它总能把最新指纹带到客户端，
+ *  不用等 Service Worker 自己更新（实测浏览器要两次刷新才换新 SW）。 */
+const PAGE_WITH_SIG = PAGE.split('__PSIG__').join(PARSER_SIG);
+
+/** 图片请求头：Referer 按源的策略给，空字符串表示故意不带（见 refererFor）。
+ *  withRef=false 用于「带外站 Referer 反而被拒」的图床：去掉 Referer 重试一次。 */
+function imgHeaders(target, env, withRef = true) {
   const headers = {
     'user-agent': UA,
     accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
     'accept-language': 'zh-CN,zh;q=0.9',
   };
-  const ref = refererFor(target, env);
+  const ref = withRef ? refererFor(target, env) : '';
   if (ref) headers.referer = ref;
   return headers;
 }
@@ -805,10 +739,42 @@ async function proxyImage(url, request, env, ctx) {
     return r;
   }
 
+  const IMG_TYPE_OK =
+    /^image\/(?:jpeg|pjpeg|png|webp|gif|avif|apng|bmp|x-icon|vnd\.microsoft\.icon)\b/i;
+
+  /** 判断这次取回来的东西能不能当图用：能用给 {res,ctype}，不能用给 {bad} */
+  const judge = (res) => {
+    if (!res.ok) {
+      return { bad: { error: 'upstream_failed', status: res.status, url: target.toString() } };
+    }
+    // 防盗链占位图：图床 301 到 /link/link.webp 时返回的是「请到本网站阅读」广告图，
+    // 不能当漫画页发给前端，宁可报错让阅读器显示「这页没取到」
+    if (res.url && /\/link\/link\.webp$/i.test(new URL(res.url).pathname)) {
+      return { bad: { error: 'hotlink_placeholder', hint: '图床对外站只返回占位图', url: target.toString() } };
+    }
+    // 图床偶尔会把错误页（HTML）当图片返回；本站是独立域名，直接拒掉，别让它以同源内容落进浏览器。
+    // 只认位图后缀的类型：SVG 能带脚本，一旦以同源 image/svg+xml 返回就成了 XSS 口子，必须排除。
+    // 部分 CDN 对 webp 只给 application/octet-stream，这种要放行。
+    const ctype = res.headers.get('content-type') || '';
+    const typeOk = !ctype || IMG_TYPE_OK.test(ctype) || /^application\/octet-stream$/i.test(ctype);
+    if (!typeOk) {
+      return {
+        bad: {
+          error: 'not_image',
+          hint: '图床返回的不是位图（SVG/HTML 一律拒收）',
+          type: ctype,
+          url: target.toString(),
+        },
+      };
+    }
+    return { res, ctype };
+  };
+
   // 图床校验 Referer（裸请求 403），请求头由 imgHeaders 按源给
-  let upstream;
+  const sentRef = refererFor(target, env);
+  let got;
   try {
-    upstream = await fetchT(target.toString(), { headers: imgHeaders(target, env) }, IMAGE_TIMEOUT);
+    got = judge(await fetchT(target.toString(), { headers: imgHeaders(target, env) }, IMAGE_TIMEOUT));
   } catch (e) {
     return json(
       { error: e && e.timeout ? 'upstream_timeout' : 'upstream_failed', hint: '图床没有响应', url: target.toString() },
@@ -816,30 +782,24 @@ async function proxyImage(url, request, env, ctx) {
     );
   }
 
-  if (!upstream.ok) {
-    return json({ error: 'upstream_failed', status: upstream.status, url: target.toString() }, 502);
+  /* 也有的图床反过来：带外站 Referer 就给 403/占位图，空 Referer 才给真图（包子系的 CDN 就是这脾气）。
+   * 只在「明显和 Referer 相关」的失败上重试一次；超时和 5xx 不重试——那两类重试也白搭，只是多等一轮。 */
+  const refRelated = (b) =>
+    b &&
+    (b.error === 'hotlink_placeholder' ||
+      b.error === 'not_image' ||
+      (b.error === 'upstream_failed' && (b.status === 401 || b.status === 403)));
+  if (got.bad && sentRef && refRelated(got.bad)) {
+    try {
+      got = judge(await fetchT(target.toString(), { headers: imgHeaders(target, env, false) }, IMAGE_TIMEOUT));
+    } catch {
+      /* 第二次还不行，就按第一次的失败原因回前端 */
+    }
   }
+  if (got.bad) return json(got.bad, 502);
 
-  // 防盗链占位图：图床 301 到 /link/link.webp 时返回的是「请到本网站阅读」广告图，
-  // 不能当漫画页发给前端，宁可报错让阅读器显示「这页没取到」
-  if (upstream.url && /\/link\/link\.webp$/i.test(new URL(upstream.url).pathname)) {
-    return json({ error: 'hotlink_placeholder', hint: '图床对外站只返回占位图', url: target.toString() }, 502);
-  }
-
-  // 图床偶尔会把错误页（HTML）当图片返回；本站是独立域名，直接拒掉，别让它以同源内容落进浏览器。
-  // 只认位图后缀的类型：SVG 能带脚本，一旦以同源 image/svg+xml 返回就成了 XSS 口子，必须排除。
-  // 部分 CDN 对 webp 只给 application/octet-stream，这种要放行。
-  const IMG_TYPE_OK =
-    /^image\/(?:jpeg|pjpeg|png|webp|gif|avif|apng|bmp|x-icon|vnd\.microsoft\.icon)\b/i;
-  const ctype = upstream.headers.get('content-type') || '';
-  const typeOk =
-    !ctype || IMG_TYPE_OK.test(ctype) || /^application\/octet-stream$/i.test(ctype);
-  if (!typeOk) {
-    return json(
-      { error: 'not_image', hint: '图床返回的不是位图（SVG/HTML 一律拒收）', type: ctype, url: target.toString() },
-      502
-    );
-  }
+  const upstream = got.res;
+  const ctype = got.ctype;
 
   // 图片名是内容哈希，永不变 → 可以长缓存
   const res = new Response(upstream.body, {
@@ -858,32 +818,15 @@ async function proxyImage(url, request, env, ctx) {
 
 /* ---------- 搜索 ---------- */
 
-/** 搜索请求：标了 relay 的源先走自建中转（绕开 CF 出口被源站封禁），
- *  中转不可用时回落到直连（直连会失败，但至少是「源站拦了」的明确提示）。
- *  注意：Worker 不能直接 fetch IP 字面量（会回 error 1003），所以 RELAY_URL
- *  必须是主机名——当前用 sslip.io 把 IP 包成主机名；有自有域名时换成 A 记录即可。 */
-async function searchFetch(src, q, env) {
-  const relay = env && env.RELAY_URL ? String(env.RELAY_URL).trim() : '';
-  if (src.relay && relay) {
-    const u =
-      relay.replace(/\/+$/, '') +
-      '/search?token=' + encodeURIComponent(String((env && env.RELAY_TOKEN) || '').trim()) +
-      '&src=' + encodeURIComponent(src.key) +
-      '&key=' + encodeURIComponent(q);
-try {
-      const r = await fetchT(u, { headers: { accept: 'text/html' } }, SEARCH_TIMEOUT);
-      if (r.ok) return r;
-    } catch (e) {
-      // 中转连不上 / 超时：走下面的直连兜底
-    }
-  }
+/** 搜索请求：普通源是 GET；规则里写了 searchInit 的用它的方法和参数（如 POST + 移动端 UA） */
+async function searchFetch(src, q) {
   return fetchSourceSafe(src, searchPath(src, q), {
     ...(searchRequest(src, q) || {}),
     timeout: SEARCH_TIMEOUT,
   });
 }
 
-async function searchOne(src, q, ctx, env) {
+async function searchOne(src, q, ctx) {
   const key = new Request(
     `https://manga-cache.internal/search?${await cacheTag()}&src=${src.key}&q=${encodeURIComponent(q)}`
   );
@@ -893,7 +836,7 @@ async function searchOne(src, q, ctx, env) {
     return body.items || [];
   }
 
-  const res = await searchFetch(src, q, env);
+  const res = await searchFetch(src, q);
   if (!res.ok) {
     const fail = sourceFailure(src, res.status);
     await markHealth(src, 'search', fail.error, 'HTTP ' + res.status);
@@ -963,7 +906,10 @@ async function comicSummary(src, id, ctx) {
         : { dead: true, total: 0 };
     }
   } catch (e) {
-    out = { error: String((e && e.message) || e) };
+    // 连接层失败带 fail（源站连不上/超时），直接沿用它的分类，别塞成一串英文
+    out = e && e.fail
+      ? { error: e.fail.error, hint: e.fail.hint }
+      : { error: String((e && e.message) || e) };
   }
 
   if (ctx && ctx.waitUntil) {
@@ -1001,7 +947,7 @@ async function syncStoreKey(env) {
  */
 const RECENT_TTL = 600;
 const RECENT_FAIL_TTL = 120; // 失败/空列表只短缓存，避免每次访问都卡 10 秒，也给源站恢复留机会
-const RECENT_LIMIT = 20; // 各源更新页第一页的条数（漫士多/漫画1234 是 20，异次元 30）
+const RECENT_LIMIT = 20; // 各源更新页取多少条（漫画1234 的 /custom/update 一页 20 条）
 const RECENT_TIMEOUT = 10000;
 
 /** 更新榜列表页动辄几十万字，某个源卡住时别把整页拖到 20 秒 */
@@ -1058,10 +1004,10 @@ async function recentOne(src, ctx, useCache = true) {
     .slice(0, RECENT_LIMIT)
     .map((it) => ({
       ...it,
-      // 源站的「没有封面」用的是自己站内的一张 empty.png（不在图床白名单里，代理会 403），
+      // 有的源「没有封面」时给的是自己站内的 empty.png（不在图床白名单里，代理会 403），
       // 当成空封面交给前端画占位块
       cover: /\/empty\.png/i.test(it.cover) ? '' : it.cover,
-      // MangaBZ 的「最新话」文字里拼了作品名（「海賊王 第1151話」），去掉避免和卡片标题重复
+      // 有的源把作品名拼在「最新话」里（「海賊王 第1151話」），去掉避免和卡片标题重复
       latest:
         it.latest && it.title && it.latest.startsWith(it.title)
           ? it.latest.slice(it.title.length).trim()
@@ -1116,6 +1062,65 @@ async function buildFeed(env) {
   return snapshot;
 }
 
+/* ---------- 深度体检（/api/health?deep=1） ----------
+ * 平常的 /api/health 只看 Worker 自己记的健康度；这个是从 CF 边缘实地打一遍：
+ * 各源更新榜能不能打开、快照里那张封面能不能取到。
+ * 「封面全挂」这类问题，看一眼就能分清是解析、是图床、还是源站本身。
+ */
+async function probeUrl(url, headers, ms = 8000) {
+  const t = Date.now();
+  try {
+    const r = await fetchT(url, { headers, redirect: 'follow' }, ms);
+    return {
+      url,
+      status: r.status,
+      ctype: r.headers.get('content-type') || '',
+      ms: Date.now() - t,
+    };
+  } catch (e) {
+    return { url, status: 0, error: e && e.timeout ? 'timeout' : String((e && e.message) || e), ms: Date.now() - t };
+  }
+}
+
+async function deepProbe(env) {
+  const snap = env.FEED ? await env.FEED.get(FEED_KEY, 'json').catch(() => null) : null;
+  const jobs = [];
+
+  // 1) 源站页面：看得见页面才谈得上解析
+  for (const s of Object.values(SOURCES)) {
+    const p = pathsOf(s).recent;
+    if (!p) continue;
+    jobs.push(
+      probeUrl(s.origin + p, { 'user-agent': UA, accept: 'text/html', referer: s.referer }, 5000).then((r) => ({
+        check: `${s.label} 更新榜`,
+        ...r,
+      }))
+    );
+  }
+
+  /* 2) 快照里出现过的每个封面主机各取一条（最多 3 个）：
+   *    不同源的封面落在不同图床主机上，只探一张会漏掉别家 */
+  const byHost = new Map();
+  for (const g of (snap && snap.groups) || []) {
+    for (const it of g.items || []) {
+      if (!it.cover) continue;
+      let u;
+      try {
+        u = new URL(it.cover);
+      } catch {
+        continue;
+      }
+      if (!byHost.has(u.hostname)) byHost.set(u.hostname, { src: g.src, u });
+    }
+  }
+
+  for (const [host, { src, u }] of [...byHost.entries()].slice(0, 3)) {
+    jobs.push(probeUrl(u.toString(), imgHeaders(u, env), 5000).then((r) => ({ check: `${src} 封面@${host}`, ...r })));
+  }
+
+  return Promise.all(jobs);
+}
+
 /* ---------- 路由 ---------- */
 
 export default {
@@ -1155,6 +1160,14 @@ export default {
           'cache-control': 'no-cache',
           'service-worker-allowed': '/',
         },
+      });
+    }
+
+    // G站的图片清单解码器：只给浏览器用（Worker 里跑会撞 CPU 限制），当静态模块发出去
+    if (url.pathname === '/gdamh-decoder.js') {
+      return new Response('/* 该源已移除 */', {
+        status: 410,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
       });
     }
 
@@ -1201,7 +1214,7 @@ export default {
           headers: { location: '/', 'set-cookie': sessionCookie(await makeSession(env)) },
         });
       }
-      return html(PAGE, 200, { 'cache-control': 'no-store' });
+      return html(PAGE_WITH_SIG, 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/api/ping') {
@@ -1250,6 +1263,11 @@ export default {
           if ((SEVERITY[state] ?? -1) > (SEVERITY[worst] ?? -1)) worst = state;
           sources[s.key] = { state, ops };
         }
+        // ?deep=1：从边缘实地探一轮（源站页面 + 一张封面 + 备用图床），排查「封面全挂」用
+        // 探针自己炸了也要把体检报告吐出来，不能让整个接口挂掉
+        const deep = url.searchParams.get('deep')
+          ? await deepProbe(env).catch((e) => ({ error: String((e && e.message) || e) }))
+          : undefined;
         return json({
           ok: true,
           ts: now,
@@ -1261,6 +1279,7 @@ export default {
             stale: !feedAt || now - feedAt > 30 * 60 * 1000,
           },
           sources,
+          ...(deep ? { deep } : {}),
         });
       }
 
@@ -1317,7 +1336,7 @@ export default {
               if (!s.searchable) {
                 return { src: s.key, label: s.label, count: 0, items: [], error: 'not_searchable' };
               }
-              const items = await searchOne(s, q, ctx, env);
+              const items = await searchOne(s, q, ctx);
               return { src: s.key, label: s.label, count: items.length, items };
             } catch (e) {
               const f = e && e.fail;
@@ -1416,7 +1435,7 @@ export default {
         }
 
         // 各源内部是「新→旧」，但源站没有统一时间：按源轮流取一条交叉排列，
-        // 否则全部模式下会变成「漫士多 20 条 → 漫画1234 20 条」的分段列表
+        // 否则全部模式下会变成「漫画1234 20 条 → W漫画 12 条」的分段列表
         const items = [];
         const max = Math.max(0, ...groups.map((g) => g.items.length));
         for (let i = 0; i < max; i++) {
@@ -1459,7 +1478,7 @@ export default {
         }
         if (!items.length) {
           return json(
-            { error: 'bad_list', hint: '用法：/api/updates?list=msd:1234,wmh1234:5678（最多 30 部）' },
+            { error: 'bad_list', hint: '用法：/api/updates?list=wmh1234:1234,wmanhua:623（最多 30 部）' },
             400
           );
         }
@@ -1534,6 +1553,14 @@ export default {
         });
       }
 
+      /* ---------- 图片代理 ----------
+       * 必须排在下面的 pickSource 校验之前：/img 只带 u= 不带 src，
+       * 而 DEFAULT_SRC 现在是 'unknown'（未知源占位），放后面会被 src 校验拦成 bad_src，
+       * 全站封面直接变占位图。 */
+      if (url.pathname === '/img') {
+        return await proxyImage(url, request, env, ctx);
+      }
+
       const src = pickSource(url);
       // 到这里 src 只会是 null（参数里写了个不存在的源）→ 明确报错，别退化成默认源
       if (!src) return badSrc(url);
@@ -1572,7 +1599,18 @@ export default {
           }
           await markHealth(src, 'comic', 'ok', '');
 
-          const data = parseComic(src, await res.text(), id);
+          const text = await res.text();
+          let data;
+          try {
+            // W漫画的章节表不在详情页里，要再调一次接口（其它源都是同步正则）
+            data = src.kind === 'wmanhua' ? await parseWmanhuaComic(src, text, id) : parseComic(src, text, id);
+          } catch (e) {
+            if (e && e.fail) {
+              await markHealth(src, 'comic', e.fail.error, e.message);
+              return json(e.fail, 502);
+            }
+            throw e;
+          }
           if (!data.total) {
             await markHealth(src, 'comic', 'source_changed', '目录解析出 0 话');
             return json(
@@ -1585,7 +1623,7 @@ export default {
               404
             );
           }
-          const out = json({ ok: true, ...common, origin: src.origin, series: null, ...data });
+          const out = json({ ok: true, v: PARSER_SIG, ...common, origin: src.origin, series: null, ...data });
           out.headers.set('x-cache', 'MISS');
           return out;
         };
@@ -1606,7 +1644,7 @@ export default {
       /* ---------- 阅读 ---------- */
       if (url.pathname === '/api/chapter') {
         const id = (url.searchParams.get('id') || '').trim();
-        if (!/^[A-Za-z0-9_-]{4,20}$/.test(id)) return json({ error: 'bad_id' }, 400);
+        if (!/^[A-Za-z0-9_-]{1,20}$/.test(id)) return json({ error: 'bad_id' }, 400);
         if (!src.readable) {
           return json(
             { error: 'not_readable', src: src.key, hint: `${src.label}的章节图片不在页面里，只能跳回源站阅读` },
@@ -1627,45 +1665,9 @@ export default {
           if (hit) return hit.res; // 章节不做 SWR：30 分钟后回源一次，代价可控
         }
 
-        if (src.kind === 'ycymh') {
-          // 章节地址是 /chapter/<漫画id>/<章节id>.html，必须带 comic
-          if (!/^\d{4,10}$/.test(comicId)) {
-            return json({ error: 'missing_comic', hint: '异次元的章节地址需要带上 &comic=<漫画ID>' }, 400);
-          }
-          if (!env.AES_KEY_HEX) return json({ error: 'missing_key' }, 500);
-          const alts = rawAlt
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => /^\d{4,12}$/.test(s));
-
-          const got = await ycymhChapter(src, comicId, id, alts, env);
-          if (!got) {
-            return json(
-              { error: 'no_images', hint: '这一话的图片清单是空的（源站数据问题或副本都坏了）' },
-              404
-            );
-          }
-          const images = got.images.map(imgPath);
-          const out = json({
-            ok: true,
-            src: src.key,
-            chapterId: got.id,
-            title: got.title,
-            // 源站的「上一章/下一章」是乱的（卷四 17 的下一章指回卷三 174），
-            // 交给前端按目录顺序推更靠谱
-            prev: null,
-            next: null,
-            count: images.length,
-            images,
-            usedAlt: got.usedAlt,
-          });
-          out.headers.set('x-cache', 'MISS');
-          cachePut(ck, out, CHAPTER_TTL, ctx);
-          return out;
-        }
-
         // 漫画1234 的章节地址是 /comic/<漫画id>/<章节id>.html，需要前端把 comic 带过来
-        const res = await fetchSourceSafe(src, chapterPath(src, id, comicId));
+        // 10 秒而不是 12 秒：后面还要再跳一次阅读页，两边加起来必须留在 Workers 的 30 秒内
+        const res = await fetchSourceSafe(src, chapterPath(src, id, comicId), { timeout: 10000 });
         if (res.status === 404) {
           // 站点活着，只是这一话没了；同样不写健康度
           return json(
@@ -1692,7 +1694,7 @@ export default {
         /* 自定义取图：图库（章节页直链）、漫画1234（再跳一次阅读页）、
          * MangaBZ（逐页调 chapterimage.ashx 解 packer）都不走 AES 参数那套。 */
         if (typeof hook === 'function') {
-          const get = (u, ref) =>
+          const get = (u, ref, extra, ms) =>
             fetchT(
               u,
               {
@@ -1701,22 +1703,55 @@ export default {
                   referer: ref || src.referer,
                   accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
                   'accept-language': 'zh-CN,zh;q=0.9',
+                  ...(extra || {}),
                 },
                 redirect: 'follow',
               },
-              SOURCE_TIMEOUT
+              ms || SOURCE_TIMEOUT
             ).then((r) => r.text());
 
           let got = null;
+          let hookErr = null;
           try {
-            got = await hook({ src, id, comicId, text, env, get });
-          } catch {
-            got = null; // 下游源站挂了/改版了，统一走下面的 no_images 文案
+            /* 取图钩子最多给 16 秒：阅读页偶尔会「连上了但正文慢慢挤」，fetch 的
+             * abort 只管到响应头，body 读取不受它约束（实测跑过 40 秒）。
+             * 加上前面章节页的 10 秒，总时长压在 Workers 的 30 秒限制以内。 */
+            got = await Promise.race([
+              hook({ src, id, comicId, text, env, get }),
+              new Promise((_, rej) =>
+                setTimeout(
+                  () => rej(Object.assign(new Error('取图超过 16 秒'), { timeout: true, detail: 'hook deadline' })),
+                  16000
+                )
+              ),
+            ]);
+          } catch (e) {
+            // 下游源站挂了/改版了，统一走下面的 no_images 文案，但把原因留下
+            hookErr = e;
+            got = null;
           }
           const images = Array.isArray(got) ? got : (got && got.images) || [];
           const title =
             (got && got.title) || unesc(pick(text, (rule.chapter || {}).title)) || '';
           if (!images.length) {
+            const detail = hookErr
+              ? String((hookErr && (hookErr.detail || hookErr.message)) || hookErr).slice(0, 120)
+              : '钩子跑完了但没解析出图片';
+            console.log('[chapter-no-images]', src.key, id, detail);
+            // 超时要说「超时」：原来一律报「清单是空的」，看起来像源站没这一话，实际只是没等够
+            if (hookErr && hookErr.timeout) {
+              await markHealth(src, 'chapter', 'source_timeout', '阅读页超时');
+              return json(
+                {
+                  error: 'source_timeout',
+                  src: src.key,
+                  label: src.label,
+                  hint: `${src.label}这一话的阅读页超过 15 秒没响应（源站在限流），过一会儿再试，或换个源。`,
+                  detail,
+                },
+                504
+              );
+            }
             await markHealth(src, 'chapter', 'source_changed', '章节页取图失败');
             return json(
               {
@@ -1724,11 +1759,13 @@ export default {
                 src: src.key,
                 label: src.label,
                 hint: `${src.label}这一话的图片清单没取到（源站改版或图片接口暂时不可用），换一话或等会儿再试。`,
+                // 排查用：网页上看不到，wrangler tail 里能直接读到是哪一步失败的
+                detail,
               },
               404
             );
           }
-          // 这三个站的「上一章/下一章」要么没有、要么是试看版，交给前端按目录顺序推
+          // 这两个站的「上一章/下一章」要么没有、要么是试看版，交给前端按目录顺序推
           const out = json({
             ok: true,
             src: src.key,
@@ -1744,49 +1781,18 @@ export default {
           return out;
         }
 
-        const meta = parseChapter(src, text);
-        if (!meta.params) {
-          await markHealth(src, 'chapter', 'source_changed', '章节页没有加密参数');
-          return json(
-            {
-              error: 'source_changed',
-              src: src.key,
-              label: src.label,
-              hint: '章节页能打开，但取不到图片清单的加密参数——源站改结构了，或者改了加密方式。',
-            },
-            502
-          );
-        }
-        if (!env.AES_KEY_HEX) return json({ error: 'missing_key' }, 500);
-
-        let payload;
-        try {
-          payload = await decryptParams(meta.params, env.AES_KEY_HEX);
-        } catch (e) {
-          return json(
-            { error: 'decrypt_failed', detail: String(e.message || e), hint: '密钥或算法被源站改了' },
-            502
-          );
-        }
-
-        const images = (payload.images || []).map(imgPath);
-        const out = json({
-          ok: true,
-          src: src.key,
-          chapterId: id,
-          title: meta.title,
-          prev: meta.prev,
-          next: meta.next,
-          count: images.length,
-          images,
-        });
-        out.headers.set('x-cache', 'MISS');
-        cachePut(ck, out, CHAPTER_TTL, ctx);
-        return out;
-      }
-
-      if (url.pathname === '/img') {
-        return await proxyImage(url, request, env, ctx);
+        // 走到这里说明规则里没配 chapter.images：现在四个源都配了，
+        // 真掉进来就是加源时漏了规则（比静默返回空更该报警）
+        await markHealth(src, 'chapter', 'source_changed', '规则里没有取图钩子');
+        return json(
+          {
+            error: 'source_changed',
+            src: src.key,
+            label: src.label,
+            hint: `${src.label}的取图规则不完整（缺 chapter.images），需要更新解析。`,
+          },
+          502
+        );
       }
 
       return json(
@@ -1795,11 +1801,11 @@ export default {
             '/',
             '/robots.txt',
             '/api/search?q=',
-            '/api/search?q=&src=msd',
+            '/api/search?q=&src=wmh1234',
             '/api/comic?id=&src=',
-            '/api/updates?list=msd:1234,wmh1234:5678',
+            '/api/updates?list=wmh1234:1234,wmanhua:623',
             '/api/recent',
-            '/api/recent?src=msd',
+            '/api/recent?src=wmanhua',
             '/api/sources',
             '/api/health',
             '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',

@@ -3,120 +3,11 @@
 //
 // 注意：本文件是独立模块，不要引用 index.js 里的局部常量（曾因此踩坑：MOBILE_UA 取不到）。
 // 需要共用常量请从 ua.js 之类的小模块 import。
+import { wmhNo } from './chapters.js';
+// 移动端 UA 放 ua.js：rules.js 是独立模块，不能引用 index.js 里的局部常量
 import { MOBILE_UA } from './ua.js';
 
 export const RULES = {
-  msd: {
-    paths: {
-      comic: (id) => `/comic/${id}`,
-      chapter: (id) => `/chapter/${id}.html`,
-      search: (q) => `/search?key=${encodeURIComponent(q)}`,
-      recent: '/custom/update',
-    },
-    comic: {
-      title: /<p class="title">([^<]+)<\/p>/,
-      author: /作者：([^<]+)/,
-      cover: /https?:\/\/[^"'\s]*baipiaoguai\.org[^"'\s]*\.(?:jpg|jpeg|png|webp)/,
-      chapters: /href="\/chapter\/([A-Za-z0-9]+)\.html">([^<]+)<\/a>/,
-      pageOrder: 'desc',
-      // 源站会把重传的话（标题标点从 ? 变成 _/全角冒号）追加到目录顶部，
-      // id 不同导致只按 id 去重去不掉；按话号合并成一条才能避免重复和错位
-      merge: true,
-      numberer: 'chapNo',
-      // 合并后按话号升序，最后一话即最新话（源站的 subtitle 会指向重传的旧话）
-      latest: 'last-chapter',
-    },
-    chapter: {
-      title: /<span id="title"[^>]*>([^<]*)<\/span>/,
-      // 漫士多是 `var params = '…'`，异次元是 `var tpl_path = '…', params = '…'`，同一条正则都命中
-      params: /(?:^|[\s,;])params\s*=\s*'((?:[^'\\]|\\.)*)'/,
-      titleFromDoc: true,
-      prev: '上一章',
-      next: '下一章',
-    },
-    search: {
-      item: /<li[^>]*>/,
-      require: /class="title"/,
-      id: /\/comic\/([A-Za-z0-9]+)/,
-      cover: /<img src="(https?:\/\/[^"]+)"/,
-      coverMust: /\.(jpg|jpeg|png|webp)/i,
-      title: /class="title">([^<]+)</,
-      author: /class="bottom">\s*([^<]*)/,
-      latest: /class="subtitle">([^<]*)/,
-    },
-    // 站点的「最新更新」列表页（/custom/update）和搜索结果同一个模板
-    recent: {
-      item: /<li[^>]*>/,
-      require: /<p class="title">/,
-      id: /\/comic\/([A-Za-z0-9]+)/,
-      cover: /<img src="(https?:\/\/[^"]+)"/,
-      title: /<p class="title">([^<]+)</,
-      latest: /<p class="subtitle">([^<]+)</,
-    },
-  },
-
-  // 异次元同族模板（搜索从 CF 出口被限流，走 relay；目录/章节/更新榜直连正常）
-  ycymh: {
-    paths: {
-      comic: (id) => `/comic/${id}`,
-      chapter: (id, comicId) => `/chapter/${comicId}/${id}.html`,
-      search: (q) => `/search?key=${encodeURIComponent(q)}`,
-      recent: '/custom/update',
-      // 站内搜索只认 POST + 移动端 UA：同样的 key 用 GET 或桌面 UA 一律空列表
-      searchInit: (q) => ({
-        method: 'POST',
-        body: new URLSearchParams({ key: q, search: '' }).toString(),
-        headers: {
-          'content-type': 'application/x-www-form-urlencoded',
-          'user-agent': MOBILE_UA,
-        },
-      }),
-    },
-    comic: {
-      title: /<h4>([^<]+)<\/h4>/,
-      author: /作者：<\/span>([^<]*)/,
-      authorCut: /\s+图：/,
-      cover: /<div class="img">\s*<img src="([^"]+)"/,
-      chapters: (ctx) =>
-        new RegExp(
-          `<a href="/chapter/${escapeRe(ctx.comicId)}/(\\d{4,12})\\.html">([^<]*)</a>`,
-          'g'
-        ),
-      pageOrder: 'asc',
-      merge: true,
-      numberer: 'ycymhVol',
-      latest: 'last-chapter',
-    },
-    chapter: {
-      title: /<span id="title"[^>]*>([^<]*)<\/span>/,
-      params: /(?:^|[\s,;])params\s*=\s*'((?:[^'\\]|\\.)*)'/,
-      titleFromDoc: true,
-      prev: '上一章',
-      next: '下一章',
-    },
-    search: {
-      item: /<li[^>]*>/,
-      // 卡片内层是 class="vbox_t"；不能用 class="vbox"（切分时 li 开标签已被吃掉）
-      require: /class="vbox_t"/,
-      id: /href="\/comic\/(\d+)"/,
-      // 源站模板有个 bug：封面地址被反引号包着（src="`https://…jpg`"），要把两头都剔掉
-      cover: /src="`?(https?:\/\/[^`"]+)/,
-      coverMust: /\.(jpg|jpeg|png|webp)/i,
-      title: /title="([^"]+)"/,
-      latest: /<span>\s*([^<]*)/,
-    },
-    // 「最近更新」列表页（/custom/update）与搜索结果同模板，只是卡片更多
-    recent: {
-      item: /<li[^>]*>/,
-      require: /class="vbox_t"/,
-      id: /href="\/comic\/(\d+)"/,
-      cover: /src="`?(https?:\/\/[^`"]+)/,
-      coverMust: /\.(jpg|jpeg|png|webp)/i,
-      title: /title="([^"]+)"/,
-      latest: /<span>\s*([^<]*)/,
-    },
-  },
-
   /* ---------- 漫画1234：章节页是 JS 跳转壳，图片在 reader.hqread.cc 阅读页 ---------- */
   wmh1234: {
     paths: {
@@ -139,23 +30,62 @@ export const RULES = {
       pageOrder: 'desc',
       // 源站会整段重传（比如 55~71 话出现第二遍，标题只剩「第55话」），按话号合并
       merge: true,
+      // 这本书第一季排到 206 话，第二季又从第 1 话数；不接偏移会把整季当重传并掉
+      numberer: 'seasonNo',
       latest: 'last-chapter',
     },
     chapter: {
       // 这里不放 title/params：跳转页没有图片信息，全靠下面的钩子再取一次阅读页
       images: async ({ text, get }) => {
-        const jump = pick(text, /location\.replace\("([^"]+)"/);
+        /* 跳转壳里那句 location.replace 是唯一入口。以前只认双引号 + replace，
+         * 源站把写法换成单引号或 location.href= 就会「静默零图」——
+         * 用户看到的是「图片清单是空的」，看不出是规则没匹配上。 */
+        const jump =
+          pick(text, /location\.(?:replace|href\s*=)\s*[=(]\s*['"]([^'"]+)['"]/) ||
+          pick(text, /(https:\/\/reader\.hqread\.cc\/r\/[A-Za-z0-9_-]+)/);
         if (!jump) return [];
-        const reader = await get(unesc(jump), 'https://m.wmh1234.com/');
-        const title = unesc(
-          pick(reader, /<title>([\s\S]*?)<\/title>/).split(/\s+-\s+/)[0].split('_')[0]
-        );
-        const images = [
-          ...String(reader).matchAll(
-            // 图片路径从 /images/comic/ 改成了 /kantu/，按域名+扩展名匹配，避免再被路径变动打穿
-            /data-src="(https:\/\/wmh1234\.wszwhg\.net\/[^"]+\.(?:webp|jpe?g|png)(?:\?[^"]*)?)"/g
-          ),
-        ].map((m) => unesc(m[1]));
+        const url = unesc(jump);
+        const ref = 'https://m.wmh1234.com/';
+        let title = '';
+        let images = [];
+        let lastErr = null;
+        const t0 = Date.now();
+        /* 阅读页是第二次跳转，最容易卡在源站限流上。策略：
+         *  - 首次 12 秒、重试 6 秒；整段由上层再套 16 秒硬上限（见 index.js 的 race）
+         *  - 只在「很快就失败」时重试（挑战页/空壳通常 1 秒内返回）；
+         *    已经超时的不要重试，重试只会把 12 秒拖成 24 秒
+         *  - 三次都失败且原因在源站 → 把错误抛上去，让上层报「取不到」而不是「清单是空的」 */
+        for (let i = 0; i < 3; i++) {
+          let reader = '';
+          try {
+            reader = await get(url, ref, i === 2 ? { 'user-agent': MOBILE_UA } : undefined, i ? 6000 : 12000);
+            lastErr = null;
+          } catch (e) {
+            lastErr = e;
+            if ((e && e.timeout) || Date.now() - t0 > 8000) break;
+            continue;
+          }
+          if (!title) {
+            title = unesc(pick(reader, /<title>([\s\S]*?)<\/title>/).split(/\s+-\s+/)[0].split('_')[0]);
+          }
+          images = [
+            ...String(reader).matchAll(
+              // 图片路径从 /images/comic/ 改成了 /kantu/，按域名+扩展名匹配，避免再被路径变动打穿
+              /data-src="(https:\/\/wmh1234\.wszwhg\.net\/[^"]+\.(?:webp|jpe?g|png)(?:\?[^"]*)?)"/g
+            ),
+          ].map((m) => unesc(m[1]));
+          // 兜底：有的模板把正片也写成 src（但只认 /kantu/，别把 /images/o/ 的封面当第一页）
+          if (!images.length) {
+            images = [
+              ...String(reader).matchAll(
+                /src="(https:\/\/wmh1234\.wszwhg\.net\/kantu\/[^"]+\.(?:webp|jpe?g|png)(?:\?[^"]*)?)"/g
+              ),
+            ].map((m) => unesc(m[1]));
+          }
+          if (images.length) break;
+          if (Date.now() - t0 > 6000) break; // 慢了就别再试第二轮
+        }
+        if (!images.length && lastErr) throw lastErr;
         return { images, title };
       },
     },
@@ -178,9 +108,112 @@ export const RULES = {
       latest: /<span class="comic-card__chapter">([^<]+)</,
     },
   },
+  /* ---------- 包子漫画（kukuc）已于 2026-12-06 下线 ----------
+   * 规则本身没问题（明文图链、无水印、图床永久有效），但源站把「最新章节」锁在自家
+   * App 里：网页端只回一张二维码推广图，因此这个源必然比源站慢一话，当不了主力源。
+   * 想恢复：SOURCES、这里、page.html 的 SOURCES 镜像各补一段，git 历史里有完整版本。
+   */
+  /* ---------- W漫画：目录只嵌最新 12 话，全量得走 POST /comic/<id> 拿 JSON ---------- */
+  wmanhua: {
+    paths: {
+      comic: (id) => `/comic/${id}.html`,
+      // 章节地址是 /chapter/<漫画id>-<章节id>.html，前端要把 comic 带过来
+      chapter: (id, comicId) => `/chapter/${comicId}-${id}.html`,
+      search: (q) => `/search?query=${encodeURIComponent(q)}`,
+      // 首页那块「最近更新」只有 12 条但带最新话；/new 有 24 条却没有章节名，取前者
+      recent: '/',
+      // 全量目录：POST 无 body，返回 { data: { chapters: [{ id, chapterName }] } }
+      chaptersApi: (id) => `/comic/${id}`,
+    },
+    comic: {
+      title: /<h1[^>]*>([^<]+)<\/h1>/,
+      author: /<b>作者：<\/b>([^<]*)/,
+      // 封面不在 <img> 上，是 style="background-image:url('…/mh/<hash>/cover.webp')"
+      cover: /background-image:url\('(https?:\/\/image\d*\.wmanhua\.com\/mh\/[a-f0-9]+\/cover\.(?:webp|jpg|jpeg|png))'\)/,
+      // 页面上嵌的这 12 条只是最新一截，用来确认目录区还在；
+      // 真正给阅读器的章节由 index.js 的 parseWmanhuaComic 用 chaptersApi 覆盖
+      chapters: (ctx) =>
+        new RegExp(`<a href="/chapter/${escapeRe(ctx.comicId)}-(\\d+)\\.html">([^<]*)</a>`, 'g'),
+      pageOrder: 'desc',
+      numberer: 'wmhNo',
+    },
+    chapter: {
+      // 页面 <title> 是「作品名 章节名 - W漫画」，titleFromDoc 会截到第一段
+      title: /<h1[^>]*>([^<]+)<\/h1>/,
+      titleFromDoc: true,
+      // 图片地址是明文拼的：var imgBaseUrl = '…/mh/<hash>/' + ('<章节uuid>' || '章节名') + '/'
+      // 第 i 张 = imgBaseUrl + i + '.webp'，totalPages 就是总页数
+      images: async ({ text }) => {
+        const pages = Number(pick(text, /var totalPages\s*=\s*parseInt\('(\d+)'\)/));
+        const m = /var imgBaseUrl\s*=\s*'([^']+)'\s*\+\s*\('([^']*)'/.exec(text);
+        if (!m || !pages) return [];
+        // m[1] 已经以 / 结尾；uuid 为空时说明源站换了拼法，宁可报空也别拼出错的地址
+        if (!m[2]) return [];
+        const base = `${m[1]}${m[2]}/`;
+        return Array.from({ length: pages }, (_, i) => `${base}${i + 1}.webp`);
+      },
+    },
+    search: {
+      // 切在 <a 之前（零宽前瞻）：href 在 class 之前，按 class 切会把 href 切进上一块
+      item: /(?=<a class="book" href="\/comic\/)/,
+      require: /<h3>/,
+      id: /href="\/comic\/(\d+)\.html"/,
+      cover: /background-image:url\('([^']+)'\)/,
+      coverMust: /\.(webp|jpg|jpeg|png)/i,
+      title: /<h3>([^<]+)<\/h3>/,
+      // 搜索页卡片上没有「最新话」，只有封面 div 的 data-title
+      latest: /data-title="([^"]*)"/,
+    },
+    recent: {
+      item: /<article class="comic-update">/,
+      require: /comic-latest-chapter/,
+      id: /<a class="comic-cover" href="\/comic\/(\d+)\.html"/,
+      cover: /<img src="([^"]+)"/,
+      coverMust: /\.(webp|jpg|jpeg|png)/i,
+      title: /<h3><a href="\/comic\/\d+\.html">([^<]+)<\/a><\/h3>/,
+      author: /class="comic-meta">([^<]*)</,
+      latest: /class="comic-latest-chapter"[^>]*>([^<]*)</,
+      // 首页给的是 ISO 时间（2026-12-06T19:20:39+08:00），显示部分已经是「12-06 19:20」
+      time: /<time datetime="[^"]*">([^<]*)</,
+    },
+  },
+
 };
 
 /* ---------- 规则解析用到的纯函数（导出给 tools/check-rules.mjs 复用） ---------- */
+
+/**
+ * W漫画的目录接口（POST /comic/<id>）解析。
+ * 返回 { chapters, count }；chapters 已按站点顺序（旧→新）排好，no 由 wmhNo 算。
+ * 单独拎出来是为了能在 check-rules 里对着 JSON fixture 跑，不用把 index.js 拖进测试。
+ *
+ * 站点会把「休更公告」「加更通知」这类占位条目混进目录（实测 444 话里 15 条）。
+ * 只剔除**没有话号**的通知类条目——有话号的章节里带「活动」二字也不能动。
+ */
+const WM_JUNK = /公告|通知|休更|休刊|停更|请假|致歉|感言|活动|抽奖|提案通过/;
+
+export function parseWmanhuaChapters(jsonText) {
+  let j = null;
+  try {
+    j = JSON.parse(jsonText);
+  } catch {
+    return { chapters: [], count: 0 };
+  }
+  const list = (j && j.data && j.data.chapters) || [];
+  const entries = list
+    .map((c) => ({
+      id: String((c && c.id) || ''),
+      name: String((c && c.chapterName) || '').trim(),
+      n: Number((c && c.id) || 0),
+    }))
+    .filter((e) => e.id)
+    // 接口目前就是旧→新；排序是防止哪天改成新的在前把阅读顺序整个翻过来
+    .sort((a, b) => a.n - b.n);
+  const chapters = entries
+    .map((e) => ({ id: e.id, alt: [], name: e.name, no: wmhNo(e.name) }))
+    .filter((c) => !(c.no == null && WM_JUNK.test(c.name)));
+  return { chapters, count: entries.length };
+}
 
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cnToNum, chapNo, cleanChapters, makeNumberer } from '../src/chapters.js';
+import { cnToNum, chapNo, cleanChapters, makeNumberer, wmhNo, PARSER_SIG } from '../src/chapters.js';
 import { RULES } from '../src/rules.js';
 
 test('cnToNum：阿拉伯数字原样返回', () => {
@@ -51,6 +51,16 @@ test('chapNo：番外排在正文之后（9000 + N）', () => {
 test('chapNo：只有数字前缀的标题', () => {
   assert.equal(chapNo('12 标题'), 12);
   assert.equal(chapNo('12.标题'), 12);
+});
+
+test('wmhNo：数字紧跟「话」的写法（W漫画的 001话 XXX）', () => {
+  assert.equal(wmhNo('001话 最后一战'), 1);
+  assert.equal(wmhNo('413话'), 413);
+  // 数字后面是空格时交回 chapNo
+  assert.equal(wmhNo('413 幽冥晋域'), 413);
+  // 预告、设定图这类没有话号
+  assert.equal(wmhNo('预告'), null);
+  assert.equal(wmhNo('设定图'), null);
 });
 
 test('chapNo：序章当成第 0 话，完结当成最后一话', () => {
@@ -167,11 +177,64 @@ test('cleanChapters 配 ycymh 的 numberer：换算后按全局话号排序', ()
   assert.deepEqual(out.map((c) => c.no), [411, 493]);
 });
 
+test('makeNumberer：分季重编号（第一季排完，第二季接着数）', () => {
+  const names = [
+    '第2季 第79话',
+    '第2季 第1话',
+    '第206话 第一季完结',
+    '第1话',
+  ];
+  const no = makeNumberer('seasonNo', names);
+  assert.equal(no('第1话'), 1);
+  assert.equal(no('第206话 第一季完结'), 206);
+  assert.equal(no('第2季 第1话'), 207); // 接在第一季最大话号后面
+  assert.equal(no('第2季 第79话'), 285);
+});
+
+test('cleanChapters 配 seasonNo：第二季不会被当成第一季的重传并掉', () => {
+  // 《男子汉》：第一季 1~206（目录里 1~35 已缺），第二季 1~79；不接偏移时整季被合并，
+  // 目录只剩第一季、最新停在「第206话 第一季完结」——正是线上遇到的问题。
+  const entries = [
+    { id: 'a', name: '第2季 第79话' },
+    { id: 'b', name: '第2季 第1话' },
+    { id: 'c', name: '第206话 第一季完结' },
+    { id: 'd', name: '第79话' },
+  ];
+  const no = makeNumberer('seasonNo', entries.map((e) => e.name));
+  // 不接偏移：4 条被压成 3 条——「第2季 第79话」与「第79话」同号，后者退化成一个 alt
+  const merged = cleanChapters(entries, 3, chapNo);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged.find((c) => c.no === 79).alt, ['d']);
+  const out = cleanChapters(entries, 3, no);
+  assert.deepEqual(out.map((c) => c.name), ['第79话', '第206话 第一季完结', '第2季 第1话', '第2季 第79话']);
+  assert.equal(out[out.length - 1].no, 285);
+});
+
+test('规则端到端：漫画1234 的《男子汉》第二季要排在最新', () => {
+  // 用真实标签结构，锁住 rules.js 里的 chapters 正则 + numberer: 'seasonNo' 这两处配置。
+  // 少配一处，第二季 79 条会被当成第一季的重传并掉，目录只剩「第206话 第一季完结」。
+  const html = [
+    '<a href="/comic/25517/4019297.html" data-chapter-id="4019297">第2季 第79话</a>',
+    '<a href="/comic/25517/3114364.html" data-chapter-id="3114364">第2季 第1话</a>',
+    '<a href="/comic/25517/3114361.html" data-chapter-id="3114361">第206话 第一季完结</a>',
+    '<a href="/comic/25517/3114240.html" data-chapter-id="3114240">第79话</a>',
+  ].join('\n');
+  const r = RULES.wmh1234.comic;
+  const re = new RegExp(r.chapters({ comicId: '25517' }).source, 'g');
+  const entries = [...html.matchAll(re)].map((m) => ({ id: m[1], name: m[2] }));
+  assert.equal(entries.length, 4);
+  const no = makeNumberer(r.numberer, entries.map((e) => e.name));
+  const out = cleanChapters(entries, 3, no);
+  assert.deepEqual(out.map((c) => c.name), ['第79话', '第206话 第一季完结', '第2季 第1话', '第2季 第79话']);
+  assert.equal(out[out.length - 1].no, 285);
+});
+
 test('真实目录 fixture：清洗后话号单调不减、alt 不超过上限', () => {
-  const html = readFileSync(new URL('../tools/fixtures/msd-comic.html', import.meta.url), 'utf8');
-  const r = RULES.msd.comic;
+  // 用漫画1234 的《海贼王》详情页：2556 条链接、目录里有一批整段重传，正好能压到合并逻辑
+  const html = readFileSync(new URL('../tools/fixtures/wmh1234-comic.html', import.meta.url), 'utf8');
+  const r = RULES.wmh1234.comic;
   const re = new RegExp(
-    typeof r.chapters === 'function' ? r.chapters({ comicId: 'x' }).source : r.chapters.source,
+    typeof r.chapters === 'function' ? r.chapters({ comicId: '8942' }).source : r.chapters.source,
     'g'
   );
   const entries = [];
@@ -182,7 +245,7 @@ test('真实目录 fixture：清洗后话号单调不减、alt 不超过上限',
     entries.push({ id: m[1], name: String(m[2] || '').trim() });
   }
   const out = cleanChapters(r.pageOrder === 'asc' ? entries : entries.slice().reverse());
-  assert.ok(out.length > 400, `清洗后应有 400 话以上，实际 ${out.length}`);
+  assert.ok(out.length > 1000, `清洗后应有 1000 话以上，实际 ${out.length}`);
   assert.ok(out.every((c) => c.alt.length <= 2));
   let last = -Infinity;
   for (const c of out) {
@@ -190,4 +253,11 @@ test('真实目录 fixture：清洗后话号单调不减、alt 不超过上限',
     assert.ok(c.no >= last, `话号倒退：${last} → ${c.no}`);
     last = c.no;
   }
+});
+test('解析指纹：真实存在，且页面里的占位符唯一（服务端靠它替换）', () => {
+  assert.match(PARSER_SIG, /^p[0-9a-z]{5,8}$/, '指纹形状不对，缓存键会一直不变');
+  const page = readFileSync(new URL('../src/page.html', import.meta.url), 'utf8');
+  assert.equal(page.split('__PSIG__').length - 1, 1, '__PSIG__ 必须只出现一次，否则替换会漏');
+  // 页面里读到的常量必须就是占位符本身（被别处改写会让指纹永远对不上）
+  assert.match(page, /const APP_EPOCH = '__PSIG__';/);
 });

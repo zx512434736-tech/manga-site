@@ -137,12 +137,68 @@ function cleanChapters(entries, maxAlt = 3, numberer = chapNo) {
   return out;
 }
 
-/** 章号解析器：默认走通用章号；'ycymhVol' 要先按局部锚点把「卷三 177」换算成全局话号 */
+/**
+ * W漫画的章名有两种写法混着来：目录里是「001话 最后一战」（数字和「话」之间没空格），
+ * 章节接口的最新几条又写成「413 幽冥晋域」。chapNo 的前导数字规则要求数字后面跟分隔符，
+ * 碰不上「001话」这种，会算成「没有话号」——整本目录的续读位置就全丢了。
+ */
+function wmhNo(name) {
+  const m = /^(\d{1,4})\s*[话話章回]/.exec(String(name).trim());
+  if (m) return Number(m[1]);
+  return chapNo(name);
+}
+
+/* ---------- 分季重编号（漫画1234 的《男子汉》这类） ---------- */
+
+/** 「第2季 第79话」里的季号；标题不带季，就当归第一季 */
+const SEASON = /第\s*(\d{1,2}|[零〇一二三四五六七八九十两]{1,3})\s*季/;
+
+function seasonOf(name) {
+  const m = SEASON.exec(String(name));
+  if (!m) return 1;
+  const v = /^\d+$/.test(m[1]) ? Number(m[1]) : cnToNum(m[1]);
+  return v >= 1 ? v : 1;
+}
+
+/**
+ * 有些站第一季排到第 206 话，第二季又从第 1 话重新数（《男子汉》就是）。
+ * 直接取话号会让第二季和第一季撞号：cleanChapters 认为「第2季 第79话」与「第79话」
+ * 是同一话的重传，把整季 79 条并进第一季，目录里于是只剩第一季、最新停在「第一季完结」。
+ * 这里按季累加偏移，让第 2 季从第 1 季最大话号之后接着排（206 + 79 = 285），
+ * 排序、续读、「最新话」都跟着对。
+ */
+function seasonNo(names) {
+  const maxNo = new Map();
+  for (const n of names) {
+    const no = chapNo(String(n).replace(SEASON, ''));
+    if (no == null) continue;
+    const s = seasonOf(n);
+    maxNo.set(s, Math.max(maxNo.get(s) || 0, no));
+  }
+  const offset = new Map();
+  let acc = 0;
+  for (const s of [...maxNo.keys()].sort((a, b) => a - b)) {
+    offset.set(s, acc);
+    acc += maxNo.get(s) || 0;
+  }
+  return (name) => {
+    const no = chapNo(String(name).replace(SEASON, ''));
+    if (no == null) return null;
+    return (offset.get(seasonOf(name)) || 0) + no;
+  };
+}
+
+/** 章号解析器：默认走通用章号。
+ *  'ycymhVol' 是按「卷三 177」这类卷号+话号混排换算全局话号的解析器——
+ *  异次元（ycymh）下线后暂时没有源在用，但换算逻辑和单测都留着，
+ *  以后遇到同类卷号模板直接写 numberer: 'ycymhVol' 就能用。 */
 function makeNumberer(kind, names) {
   if (kind === 'ycymhVol') {
     const ctx = ycAnchors(names);
     return (n) => (YC_JUNK.test(n) ? null : ycGlobalNo(n, ctx));
   }
+  if (kind === 'wmhNo') return wmhNo;
+  if (kind === 'seasonNo') return seasonNo(names);
   return chapNo;
 }
 
@@ -232,4 +288,28 @@ function ycGlobalNo(name, ctx) {
 const YC_JUNK = /公告|通知|请假|停更|休刊|感言|致歉|说明|抽奖|活动|延更|上架|延迟|更新计划|不更/;
 
 
-export { cnToNum, chapNo, cleanChapters, makeNumberer, ycVolOf };
+/* 解析逻辑的指纹：把参与解析的函数和正则跑一遍源码做个非加密哈希。
+ * 目录缓存（边缘 10 分钟 + 浏览器 SW）都按这个值分键/校验——改了 chapters.js
+ * 里任何一条清洗规则，指纹自动变，旧缓存当次就作废，不用谁去手动改版本号。
+ * 「男子汉少了一整季」那次就是因为边缘缓存只哈希了 rules.js，改 chapters.js 完全没被感知。 */
+function fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+const PARSER_SIG =
+  'p' +
+  fnv1a(
+    [
+      cnToNum, chapNo, cleanChapters, wmhNo, seasonOf, seasonNo, makeNumberer,
+      ycVolOf, ycAnchors, ycLocalOffset, ycGlobalNo, YC_JUNK,
+    ]
+      .map(String)
+      .join('\u0000')
+  );
+
+export { cnToNum, chapNo, cleanChapters, makeNumberer, ycVolOf, wmhNo, seasonNo, PARSER_SIG };
