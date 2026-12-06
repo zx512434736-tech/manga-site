@@ -238,16 +238,29 @@ import { runtime } from './runtime.js';
     const reader = document.getElementById('reader');
     const frag = document.createDocumentFragment();
 
+    /* 只取「快看到了」的那几张。
+     * 以前每张图都直接设 src 再加 loading=lazy —— 但元素是离屏创建的，
+     * src 一设浏览器就开始取，lazy 属性管不住已经发出去的请求。
+     * 实测 75 页的章节会立刻发 81 个请求（整章一次拉完）：移动网络下很慢，
+     * 也容易把源站撞进限流（这正是「限流」类报错的主要来源）。
+     * 现在前 3 张直接取，其余交给 IntersectionObserver，提前 2.5 屏开始取。 */
+    const EAGER = 3;
+    const gated = [];
     data.images.forEach((src, i) => {
       const wrap = document.createElement('div');
       wrap.className = 'pwrap';
       const im = document.createElement('img');
-      im.src = src;
       im.alt = String(i + 1);
-      im.loading = i < 3 ? 'eager' : 'lazy';
-      if (i === 0) im.fetchPriority = 'high';
       im.decoding = 'async';
       im.dataset.dsrc = src;
+      if (i < EAGER) {
+        im.loading = 'eager';
+        if (i === 0) im.fetchPriority = 'high';
+        im.src = src;
+      } else {
+        im.loading = 'lazy';   // 留给老浏览器兜底；真正生效的是下面的 observer
+        gated.push(im);
+      }
       const d = dims && dims.get(src);
       if (d) im.style.aspectRatio = d[0] + ' / ' + d[1];
 
@@ -274,6 +287,23 @@ import { runtime } from './runtime.js';
       frag.appendChild(wrap);
     });
     reader.appendChild(frag);
+    // 没有 IntersectionObserver 的老浏览器：退回一次性全取，功能不受影响
+    let io = null;
+    if (gated.length) {
+      if (typeof IntersectionObserver === 'function') {
+        io = new IntersectionObserver((entries) => {
+          for (const en of entries) {
+            if (!en.isIntersecting) continue;
+            const im = en.target;
+            io.unobserve(im);
+            if (!im.src) im.src = im.dataset.dsrc;
+          }
+        }, { rootMargin: '250% 0px' });
+        gated.forEach((im) => io.observe(im));
+      } else {
+        gated.forEach((im) => { im.src = im.dataset.dsrc; });
+      }
+    }
     preloadAhead(1);
 
     /* ---- 页码定位：一次量好每页的绝对位置，滚动时二分找 ----
@@ -619,6 +649,7 @@ import { runtime } from './runtime.js';
       stopped = true;
       persist();
       prefetchTimers.forEach(clearTimeout);
+      if (io) io.disconnect();
       clearTimeout(uiTimer);
       if (layoutFrame) cancelAnimationFrame(layoutFrame);
       document.body.classList.remove('ui-hidden', 'rw-narrow', 'rw-normal', 'rw-wide',

@@ -83,10 +83,16 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          // 每次在线打开都顺手更新页面壳，离线时用的就是最新版本
+          // 每次在线打开都顺手更新页面壳，离线时用的就是最新版本。
+          // 但页面没变（ETag 相同）就别重复写盘：一次导航白写 30KB 没必要。
           if (res.ok) {
+            const etag = res.headers.get('etag') || '';
             const copy = res.clone();
-            caches.open(SHELL).then((c) => c.put('/', copy));
+            caches.open(SHELL).then(async (c) => {
+              const old = await c.match('/');
+              if (old && etag && old.headers.get('etag') === etag) return;
+              return c.put('/', copy);
+            }).catch(() => {});
           }
           return res;
         })

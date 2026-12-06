@@ -692,9 +692,29 @@ function refererFor(target, env) {
 const IMG_CACHE_VER = `i${CACHE_FORMAT}`;
 
 /** 页面里的 __PSIG__ 换成当前解析指纹：前端据此判断「浏览器里那批目录缓存是不是上一版解析的」。
- *  页面本身是 no-store、每次网络取，所以它总能把最新指纹带到客户端，
- *  不用等 Service Worker 自己更新（实测浏览器要两次刷新才换新 SW）。 */
+ *  页面每次都向服务端确认，所以它总能把最新指纹带到客户端，
+ *  不用等 Service Worker 自己更新（实测浏览器要两次刷新才换新 SW）。
+ *  确认的代价用 ETag 压到最小：没变回 304（几百字节），变了才传整页。 */
 const PAGE_WITH_SIG = PAGE.split('__PSIG__').join(PARSER_SIG);
+
+/* 页面壳可以缓存，但必须每次协商（no-cache）。
+ * 以前是 no-store：每次导航都要重下整页（brotli 后约 29KB），移动数据下白花流量。
+ * 页面里没有任何用户数据（数据全走 /api），所以「缓存 + 协商」是安全的；
+ * 而「每次导航都由服务端确认指纹」这个前提没变 —— 这也是不能改成
+ * Service Worker 先给缓存壳的原因：那会让上一版指纹多活一次，
+ * 该失效的目录缓存不会失效（就是当初「少了一整季」那个 bug 的形状）。 */
+const PAGE_CACHE = 'private, no-cache';
+let pageTagPromise = null;
+/** 页面内容的短哈希，用作 ETag。一个 isolate 内只算一次 */
+function pageTag() {
+  if (!pageTagPromise) {
+    pageTagPromise = crypto.subtle
+      .digest('SHA-256', new TextEncoder().encode(PAGE_WITH_SIG))
+      .then((buf) => '"' + [...new Uint8Array(buf)].slice(0, 10)
+        .map((b) => b.toString(16).padStart(2, '0')).join('') + '"');
+  }
+  return pageTagPromise;
+}
 
 /** 图片请求头：Referer 按源的策略给，空字符串表示故意不带（见 refererFor）。
  *  withRef=false 用于「带外站 Referer 反而被拒」的图床：去掉 Referer 重试一次。 */
@@ -1216,7 +1236,12 @@ export default {
           headers: { location: '/', 'set-cookie': sessionCookie(await makeSession(env)) },
         });
       }
-      return html(PAGE_WITH_SIG, 200, { 'cache-control': 'no-store' });
+      const tag = await pageTag();
+      // 内容没变（换行符、注释都不影响指纹）：回 304，浏览器直接用本地那份
+      if (request.headers.get('if-none-match') === tag) {
+        return new Response(null, { status: 304, headers: { etag: tag, 'cache-control': PAGE_CACHE } });
+      }
+      return html(PAGE_WITH_SIG, 200, { 'cache-control': PAGE_CACHE, etag: tag });
     }
 
     if (url.pathname === '/api/ping') {

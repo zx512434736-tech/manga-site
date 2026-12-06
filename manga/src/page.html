@@ -11,6 +11,8 @@
 <link rel="apple-touch-icon" href="/icon-180.png" />
 <style>
   :root{
+    /* 让原生控件（下拉框、滑条、滚动条）跟着深色走，不然浅色下拉会在深底上很突兀 */
+    color-scheme:dark;
     /* 霓虹玻璃：深空底 + 青紫渐变 */
     --bg:#070a14; --panel:rgba(255,255,255,.055); --panel2:rgba(255,255,255,.095);
     --line:rgba(255,255,255,.12);
@@ -236,7 +238,10 @@
   .reader{max-width:var(--rw);margin:0 auto;padding:56px 0 0;transition:padding-top .22s var(--ease)}
   body.ui-hidden .reader{padding-top:0}
   .pwrap{position:relative;line-height:0;background:var(--pagebg);min-height:60px}
-  .reader img{display:block;width:100%;height:auto;background:var(--pagebg)}
+  /* auto 9/16：图片加载出真实尺寸前先按 9:16 占位，避免「没 src 的页高度为 0」导致
+   * 整章塌缩、滚动位置乱跳。加载完成后自动用图片自己的比例（inline 的 aspect-ratio 优先）。
+   * 取 9:16 是量出来的：当前源的正片多为 800×1412（≈1/1.765），比 3:4 的猜测准得多。 */
+  .reader img{display:block;width:100%;height:auto;aspect-ratio:auto 9/16;background:var(--pagebg)}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
@@ -2478,16 +2483,23 @@
     };
     const reader = document.getElementById("reader");
     const frag = document.createDocumentFragment();
+    const EAGER = 3;
+    const gated = [];
     data.images.forEach((src2, i) => {
       const wrap = document.createElement("div");
       wrap.className = "pwrap";
       const im = document.createElement("img");
-      im.src = src2;
       im.alt = String(i + 1);
-      im.loading = i < 3 ? "eager" : "lazy";
-      if (i === 0) im.fetchPriority = "high";
       im.decoding = "async";
       im.dataset.dsrc = src2;
+      if (i < EAGER) {
+        im.loading = "eager";
+        if (i === 0) im.fetchPriority = "high";
+        im.src = src2;
+      } else {
+        im.loading = "lazy";
+        gated.push(im);
+      }
       const d = dims && dims.get(src2);
       if (d) im.style.aspectRatio = d[0] + " / " + d[1];
       im.addEventListener("load", () => {
@@ -2518,6 +2530,24 @@
       frag.appendChild(wrap);
     });
     reader.appendChild(frag);
+    let io = null;
+    if (gated.length) {
+      if (typeof IntersectionObserver === "function") {
+        io = new IntersectionObserver((entries) => {
+          for (const en of entries) {
+            if (!en.isIntersecting) continue;
+            const im = en.target;
+            io.unobserve(im);
+            if (!im.src) im.src = im.dataset.dsrc;
+          }
+        }, { rootMargin: "250% 0px" });
+        gated.forEach((im) => io.observe(im));
+      } else {
+        gated.forEach((im) => {
+          im.src = im.dataset.dsrc;
+        });
+      }
+    }
     preloadAhead(1);
     const pageWraps = [...reader.querySelectorAll(".pwrap")];
     let pageTops = null;
@@ -2878,6 +2908,7 @@
       stopped = true;
       persist();
       prefetchTimers.forEach(clearTimeout);
+      if (io) io.disconnect();
       clearTimeout(uiTimer);
       if (layoutFrame) cancelAnimationFrame(layoutFrame);
       document.body.classList.remove(

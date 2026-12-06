@@ -11,6 +11,8 @@
 <link rel="apple-touch-icon" href="/icon-180.png" />
 <style>
   :root{
+    /* 让原生控件（下拉框、滑条、滚动条）跟着深色走，不然浅色下拉会在深底上很突兀 */
+    color-scheme:dark;
     /* 霓虹玻璃：深空底 + 青紫渐变 */
     --bg:#070a14; --panel:rgba(255,255,255,.055); --panel2:rgba(255,255,255,.095);
     --line:rgba(255,255,255,.12);
@@ -236,7 +238,10 @@
   .reader{max-width:var(--rw);margin:0 auto;padding:56px 0 0;transition:padding-top .22s var(--ease)}
   body.ui-hidden .reader{padding-top:0}
   .pwrap{position:relative;line-height:0;background:var(--pagebg);min-height:60px}
-  .reader img{display:block;width:100%;height:auto;background:var(--pagebg)}
+  /* auto 9/16：图片加载出真实尺寸前先按 9:16 占位，避免「没 src 的页高度为 0」导致
+   * 整章塌缩、滚动位置乱跳。加载完成后自动用图片自己的比例（inline 的 aspect-ratio 优先）。
+   * 取 9:16 是量出来的：当前源的正片多为 800×1412（≈1/1.765），比 3:4 的猜测准得多。 */
+  .reader img{display:block;width:100%;height:auto;aspect-ratio:auto 9/16;background:var(--pagebg)}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
