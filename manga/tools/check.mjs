@@ -1,9 +1,9 @@
-// 提交/部署前的一键检查：worker 语法 + 页面构建产物新鲜度 + 内联脚本语法
+// 提交/部署前的一键检查：worker 语法 + 页面构建产物新鲜度 + 源码换行符 + 内联脚本语法
 // + JSDoc 类型检查 + 模块未定义标识符 + 来源配置自洽 + 源站解析规则回归。
 // 用法：npm run check（或 node tools/check.mjs）
 // 注意：页面现在是 src/web/ 构建出来的产物，改完模块要先 npm run build（deploy 脚本会自动跑）。
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,31 @@ if (norm(html) === expected) console.log('PASS 页面构建产物最新');
 else {
   failed++;
   console.error('FAIL 页面构建产物最新：src/page.html 与 src/web/ 不一致，请运行 npm run build');
+}
+
+/* 源码必须是 LF。
+ * cacheTag() 把规则里的函数源码（String(fn)）算进缓存键，CRLF 会让 \r 混进哈希：
+ * 规则一个字没改，部署后边缘缓存却整体失效一次。2026-12-07 实际踩过——
+ * 判断「要不要提醒用户缓存会冷」时只看 diff 是不够的，得看字节。
+ * 编辑器在 Windows 上默认写 CRLF，所以这里按工作区实际字节查，不按 git 里的 blob 查。 */
+const crlf = [];
+(function walk(dir) {
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) walk(p);
+    else if (ent.name.endsWith('.js') && readFileSync(p).includes('\r\n')) {
+      crlf.push(p.slice(root.length + 1).replace(/\\/g, '/'));
+    }
+  }
+})(join(root, 'src'));
+if (!crlf.length) console.log('PASS 源码换行符为 LF');
+else {
+  failed++;
+  console.error(`FAIL 源码换行符为 LF：${crlf.length} 个文件含 CRLF`);
+  for (const f of crlf.slice(0, 8)) console.error(`  ${f}`);
+  if (crlf.length > 8) console.error(`  …另有 ${crlf.length - 8} 个`);
+  console.error('  修：在 manga/ 下执行 git checkout -- src（会丢弃这些文件里未提交的改动）');
+  console.error('      或把编辑器换行符设成 LF 后重新保存');
 }
 
 run('JSDoc 类型检查', [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'jsconfig.json', '--pretty', 'false']);
