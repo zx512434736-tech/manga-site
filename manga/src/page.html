@@ -485,6 +485,30 @@
   }, true);
   var chOrder = () => load(LS.order, "asc") === "desc" ? "desc" : "asc";
 
+  // src/sources.js
+  var SOURCES = {
+    wmh1234: {
+      key: "wmh1234",
+      label: "漫画1234",
+      kind: "wmh1234",
+      origin: "https://m.wmh1234.com",
+      referer: "https://m.wmh1234.com/",
+      imgHosts: ["wmh1234.wszwhg.net"],
+      readable: true,
+      searchable: true
+    },
+    wmanhua: {
+      key: "wmanhua",
+      label: "W漫画",
+      kind: "wmanhua",
+      origin: "https://www.wmanhua.com",
+      referer: "https://www.wmanhua.com/",
+      imgHosts: ["wmanhua.com"],
+      readable: true,
+      searchable: true
+    }
+  };
+
   // src/web/env.js
   var APP = document.getElementById("app");
   var APP_EPOCH = "__PSIG__";
@@ -499,13 +523,6 @@
     } catch {
     }
   })();
-  var SOURCES = {
-    wmh1234: { label: "漫画1234", readable: true, searchable: true, origin: "https://m.wmh1234.com" },
-    wmanhua: { label: "W漫画", readable: true, searchable: true, origin: "https://www.wmanhua.com" }
-    // G站已移除（更新偏慢）。漫画狗、图库、MangaBZ 也已移除。
-    // 包子漫画（kukuc）2026-12-06 下线：最新话锁在它自己 App 里，永远慢一话。
-    // 恢复时后端 SOURCES 和这里各补一行即可（书架里的旧条目会自动进「来源已下线」区块）。
-  };
   var ALL = Object.keys(SOURCES);
   var FEED_SRCS = ALL.filter((k) => !SOURCES[k].noFeed);
   var curFilter = () => {

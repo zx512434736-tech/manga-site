@@ -85,20 +85,37 @@ npx wrangler login --device
 
 ## 加一个新源
 
-1. `src/index.js` 的 `SOURCES` 加一条元数据（origin / referer / 图床白名单 / 是否可读可搜）
+先跑准入体检，别等规则写完才发现这个源根本不适合接：
+
+```bash
+npm run probe -- https://www.example.com \
+  --comic https://www.example.com/comic/623.html \
+  --chapter https://www.example.com/chapter/623-1.html
+```
+
+它检查可达性、反爬拦截、图链是否明文、图床防盗链、是否把最新话锁在 App 里，
+最后直接打印一段可粘贴的元数据和建议的下一步。结论是「不建议接」就别浪费时间了
+（包子漫画当年就是规则写完才发现最新话只在 App 里）。
+
+然后：
+
+1. `src/sources.js` 加一条元数据（origin / referer / 图床白名单 / 是否可读可搜）。
+   **清单全站只有这一份**，前端 import 的是同一个文件，不用再改 `src/page.html`。
 2. `src/rules.js` 加一份规则（`paths` / `comic` / `chapter` / `search` / `recent`）
-3. `src/page.html` 顶部的 `SOURCES` 镜像加一行（纯前端用的标签、搜索开关）
-4. 抓两份页面快照进 `tools/fixtures/`，在 `tools/check-rules.mjs` 里加断言
-5. `npm run check && npm run deploy`
+3. 抓页面快照进 `tools/fixtures/`，在 `tools/check-rules.mjs` 里加断言
+4. `npm run build && npm run check && npm run deploy`
 
 规则字段的完整说明写在 `src/rules.js` 顶部注释里。
+`npm run check` 里的「来源配置自洽」会拦住三类问题：又手写第二份清单、
+元数据加了规则没写、下线时忘删规则。
 
 ## 设计约束（别轻易推翻）
 
 - **图片绝不落地**：任何「抓下来存 R2/D1/服务器」的方案都被否定过——自用站不需要留档，
   而图片走自有服务器出口会被上行带宽卡死。
 - **图片走 Worker 转发 + Cache API（immutable 一年）**：不是存储，是减少重复请求。
-- **不引入构建链**：前端是单文件内联，Worker 由 wrangler 直出。
+- **前端只有一次打包**：`src/web/*.js` 由 esbuild 打成单段脚本内联进 `src/page.html`，
+  产物入库，`wrangler dev/deploy` 不需要任何前置命令（见 `tools/build-page.mjs` 顶部）。
 - **解析失败要能自解释**：错误分 `source_blocked / throttled / timeout / down / unreachable / changed`，
   前端翻译成人话，而不是干巴巴一个 502。
 

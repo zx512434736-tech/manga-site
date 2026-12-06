@@ -3,6 +3,10 @@
 
 
 import { load, save, LS } from './store.js';
+// 源清单全站只有一份：和后端共用 src/sources.js。
+// 以前这里手写一份镜像，漏改时后端能搜到、前端 SOURCES[k] 是 undefined，
+// 点进去只看到「没认出这是哪个受支持源的地址」。现在两边 import 同一个对象。
+import { SOURCES } from '../sources.js';
 
   const APP = document.getElementById('app');
 
@@ -25,16 +29,9 @@ import { load, save, LS } from './store.js';
     } catch {}
   })();
 
-  // 与 Worker 里的 SOURCES 对应；label 用于书架卡片上的来源角标
-  // 漫士多（msd）、异次元（ycymh）已下线：源站本身连不上，不是加个 relay 能绕过去的。
-  // 书架里的旧条目会自动进「来源已下线」区块，点卡片就能换源。
-  const SOURCES = {
-    wmh1234: { label: '漫画1234', readable: true, searchable: true, origin: 'https://m.wmh1234.com' },
-    wmanhua: { label: 'W漫画', readable: true, searchable: true, origin: 'https://www.wmanhua.com' },
-    // G站已移除（更新偏慢）。漫画狗、图库、MangaBZ 也已移除。
-    // 包子漫画（kukuc）2026-12-06 下线：最新话锁在它自己 App 里，永远慢一话。
-    // 恢复时后端 SOURCES 和这里各补一行即可（书架里的旧条目会自动进「来源已下线」区块）。
-  };
+  // 与 Worker 共用同一份清单（见文件顶部 import）。
+  // 已经下线的源（漫士多、异次元、包子漫画…）不在这里列，书架里的旧条目会自动进
+  // 「来源已下线」区块，点卡片就能在现存源里搜同名作品换过去。
   const ALL = Object.keys(SOURCES);
   // 能进「最近更新」榜的源（保留 noFeed 兼容：以后有连不上的源可以直接标）
   const FEED_SRCS = ALL.filter((k) => !SOURCES[k].noFeed);

@@ -318,7 +318,7 @@ npm run deploy  # = build + check + test + wrangler deploy
 | `text.js` | 纯函数：`esc` / `imgUrl` / `firstChar` / `coverInner` / 话号解析 / `itemKey` / `shelfTitle` / `bookKey`。零依赖 |
 | `runtime.js` | 唯一的跨模块可变状态 `runtime.cleanup`（阅读器挂清理函数、路由取用） |
 | `store.js` | `LS` 键表、localStorage 读写、`shelfMemo` 快照、IndexedDB 图片尺寸、图片错误兜底、章节排序 |
-| `env.js` | `APP` 节点、源清单 `SOURCES`、`APP_EPOCH = '__PSIG__'` + 缓存作废、toast、筛选状态 |
+| `env.js` | `APP` 节点、源清单（import 自 `src/sources.js`，全站唯一一份）、`APP_EPOCH = '__PSIG__'` + 缓存作废、toast、筛选状态 |
 | `api.js` | `api` / `apiPost` / `getComic`、目录内存缓存、错误码翻译、`/api/sources` 健康度提示 |
 | `shelf.js` | 书架去重合并、收藏/取消、墓碑、老键迁移 |
 | `history.js` | 已读记录裁剪、标记已读 |

@@ -28,6 +28,7 @@ import { RULES, escapeRe, unesc, pick, parseSearchByRule, parseWmanhuaChapters }
 // UA 放在共享模块里：规则文件（rules.js）里的钩子也可能要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
+import { SOURCES } from './sources.js';
 import { makeSyncTools } from './sync.js';
 import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
 import { chStoreKey, packChapter, unpackChapter, CH_STORE_TTL } from './chstore.js';
@@ -86,50 +87,10 @@ ${err ? `<p class="err">${err}</p>` : ''}
 </div></body></html>`;
 
 /* ---------- 源配置 ----------
- * kind 决定用哪套解析器；readable 表示「章节图片能拿到，可以在本站读」
- * imgHosts 是这个源的图床域名（后缀匹配，子域名自动放行）
+ * 清单在 src/sources.js（前端也 import 同一个文件，全站只有这一份）。
+ * 这里不再手写第二份：曾经前后端各写一遍，漏改前端时后端能搜到、点进去却报
+ * 「没认出这是哪个受支持源的地址」。tools/check-sources.mjs 会拦住回退。
  */
-const SOURCES = {
-  // 漫士多（msd）、异次元（ycymh）已于 2026-12-06 下线：两家源站从住宅网络和 Cloudflare 边缘
-  // 两边都连不上（TCP 层超时 / 拒绝连接，不是封 CF 出口），目录和图片全废，relay 也绕不过去。
-  // 想恢复要确认源站本身回过头来，再补 SOURCES + rules.js 规则 + page.html 镜像三处。
-
-  // 图库（tuku）、MangaBZ、漫画狗（dgm）都已下线，解析规则也一并删掉了：
-  // 留着只会让 check 工具去验证已经不通的源，给人「一切正常」的错觉。
-  // 想恢复的话：在 SOURCES 补元数据、rules.js 补一份规则、page.html 的 SOURCES 镜像补一行。
-  // 漫画1234：日更 150~350 部，章节页是 JS 跳转，要再取一次阅读页才有图片
-  wmh1234: {
-    key: 'wmh1234',
-    label: '漫画1234',
-    kind: 'wmh1234',
-    origin: 'https://m.wmh1234.com',
-    referer: 'https://m.wmh1234.com/',
-    imgHosts: ['wmh1234.wszwhg.net'],
-    readable: true,
-    searchable: true,
-  },
-  // W漫画：日更上千话的国漫站，也有少量日漫。目录全量不在详情页里
-  // （页面只嵌最新 12 话），要走 POST /comic/<id> 拿 JSON；章节图是明文拼的 CDN 地址，
-  // 图床既不要 Referer 也不挑 UA，是这几个源里取图条件最宽的。
-  wmanhua: {
-    key: 'wmanhua',
-    label: 'W漫画',
-    kind: 'wmanhua',
-    origin: 'https://www.wmanhua.com',
-    referer: 'https://www.wmanhua.com/',
-    // 封面和章节图都在 image1~image4.wmanhua.com，后缀匹配即可
-    imgHosts: ['wmanhua.com'],
-    readable: true,
-    searchable: true,
-  },
-  // 包子漫画（kukuc，cn.kukuc.co）已于 2026-12-06 下线：老章节虽是明文图链、无水印、
-  // 永久有效，但源站把最新章节锁在自家 App 里（网页只回一张二维码推广图），永远慢一话，
-  // 当不了主力源。留着只会让人点最新话就碰一堵墙。想恢复在 SOURCES 补回这一段即可。
-  // 漫画狗（dgm）已移除：站方对绝大多数章节图直接返回 500，能读的只有极少数老作品，
-  // 留着只会让人点进去满屏「这张没取到」。想恢复就在 SOURCES 和 page.html 各补一行。
-  // G站（godamh，包子系换皮站）已移除：更新比别的源慢一截，列表长期停在几天前的量，
-  // 追更体验不如现有三源。想恢复要把这份改动整个反向做一遍（章节表/图片走 v2 接口 + 浏览器解码）。
-};
 
 // 多设备同步：历史文档里没写源的旧条目已经无法判定来源（以前默认是漫士多，已下线）。
 // 这里用一个「一定不认识」的占位符，让 cleanSyncDoc 把它们丢掉——
@@ -143,7 +104,7 @@ const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
 });
 
 /* ---------- 站点解析规则 ----------
- * 加一个新源 = SOURCES 里填元数据 + 这里填一份规则，**不用再写解析函数**。
+ * 加一个新源 = src/sources.js 里填元数据 + 这里填一份规则，**不用再写解析函数**。
  * 只有站点结构特别怪的时候，才通过 numberer（章号换算）、chapters(函数)、
  * searchInit（非 GET 的搜索）这几个钩子补充。
  *

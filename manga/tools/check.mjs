@@ -1,5 +1,5 @@
 // 提交/部署前的一键检查：worker 语法 + 页面构建产物新鲜度 + 内联脚本语法
-// + JSDoc 类型检查 + 模块未定义标识符 + 源站解析规则回归。
+// + JSDoc 类型检查 + 模块未定义标识符 + 来源配置自洽 + 源站解析规则回归。
 // 用法：npm run check（或 node tools/check.mjs）
 // 注意：页面现在是 src/web/ 构建出来的产物，改完模块要先 npm run build（deploy 脚本会自动跑）。
 import { spawnSync } from 'node:child_process';
@@ -48,6 +48,7 @@ if (!script) {
   rmSync(dir, { recursive: true, force: true });
 }
 
+run('来源配置自洽', ['tools/check-sources.mjs']);
 run('源站解析规则', ['tools/check-rules.mjs']);
 
 if (failed) {
