@@ -3,17 +3,19 @@
  *
  * 为什么需要它：本机解析 *.workers.dev 会被污染（返回 128.242.240.212 这类
  * 不属于 Cloudflare 的地址），curl 直接 exit=7。换真 IP 用 --resolve 也不行——
- * 连接本身就被断，不只是 DNS 错。本机唯一能走通的是 HTTP 代理。
+ * 连接本身就被断，不只是 DNS 错。
+ * 所以默认走已绑定的自定义域名 manga.bg365.dpdns.org（直连可达），
+ * 只有指定 ONLINE_BASE 指向 workers.dev 时才需要代理。
  *
- * 所以这里统一走代理，只查不需要令牌的公开端点：
+ * 只查不需要令牌的公开端点：
  *   /api/ping          运行时是否活着
  *   /sw.js             与仓库里的 src/sw.txt 逐字节比对，证明新版本已上线
  *   /                  200 = 未开令牌门，401 = 令牌门正常（都能证明路由通）
  *
  * 用法：
  *   npm run online
+ *   ONLINE_BASE=https://manga.zx5124347365313.workers.dev npm run online   # 走代理
  *   ONLINE_PROXY=http://127.0.0.1:7890 npm run online
- *   ONLINE_BASE=https://your-domain.example npm run online   # 绑了自定义域名就不需要代理
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,8 +24,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = (process.env.ONLINE_BASE || 'https://manga.zx5124347365313.workers.dev').replace(/\/$/, '');
-// 自定义域名不走代理；默认 workers.dev 走本机代理
+const BASE = (process.env.ONLINE_BASE || 'https://manga.bg365.dpdns.org').replace(/\/$/, '');
+// 自定义域名直连可达；只有 workers.dev 才需要代理
 const PROXY = process.env.ONLINE_PROXY ?? (BASE.includes('workers.dev') ? 'http://127.0.0.1:7890' : '');
 
 let failed = 0;

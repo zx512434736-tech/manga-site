@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-/* 线上验收（真浏览器）：走代理 + 线上会话，量首屏和阅读器懒加载。
+/* 线上验收（真浏览器）：量首屏和阅读器懒加载。
  *
- * 为什么要它：本机解析 *.workers.dev 被污染，且换真 IP 也连不上（连接本身被断），
- * 只能走 HTTP 代理。`npm run online` 只查公开端点，这个脚本才能看到渲染后的页面。
+ * 默认打自定义域名 manga.bg365.dpdns.org —— 它直连可达；
+ * *.workers.dev 在本机被污染（DNS 返回非 Cloudflare 地址，换真 IP 也连不上），
+ * 指到那边才需要代理。
  *
  * 用法：
  *   SITE_TOKEN=你的令牌 npm run online:ui
  *   SITE_TOKEN=... ONLINE_CHAPTER=wmanhua/623/1058025 npm run online:ui
- *   ONLINE_BASE=https://你的域名 SITE_TOKEN=... npm run online:ui   # 绑了域名就不走代理
+ *   ONLINE_BASE=https://manga.zx5124347365313.workers.dev SITE_TOKEN=... npm run online:ui
  *
  * 令牌只从环境变量读，不落盘。没有令牌时只跑公开检查。
  */
@@ -16,7 +17,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const BASE = (process.env.ONLINE_BASE || 'https://manga.zx5124347365313.workers.dev').replace(/\/$/, '');
+const BASE = (process.env.ONLINE_BASE || 'https://manga.bg365.dpdns.org').replace(/\/$/, '');
 const PROXY = process.env.ONLINE_PROXY ?? (BASE.includes('workers.dev') ? 'http://127.0.0.1:7890' : '');
 const TOKEN = process.env.SITE_TOKEN || '';
 const CHAPTER = process.env.ONLINE_CHAPTER || 'wmanhua/623/1058025'; // 100 张，适合看懒加载

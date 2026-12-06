@@ -128,10 +128,11 @@ W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、�
   - `wrangler dev --remote` 也能起本地端口（隧道走 `api.cloudflare.com`，不需要解析
     workers.dev），但它会重传一份代码、用 `.dev.vars` 的本地密钥，且实测 runtime 崩过一次
     ——只适合调试边缘行为，不能当线上验收。
-  - 根治：给 Worker 绑自定义域名（`routes` + 已接入 Cloudflare 的 zone），
-    `workers_dev` 可以保留，污染就彻底无关了。
+  - 根治已完成：`manga.bg365.dpdns.org` 已绑成 Worker 的自定义域名（`wrangler.toml`
+    的 `[[routes]] custom_domain`），直连可达（Cloudflare 任播 `104.21.x` / `172.67.x`），
+    日常入口用它，`workers.dev` 只留兜底。
   - 验收工具：`npm run online`（公开端点 + sw.js 哈希）／
-    `SITE_TOKEN=... npm run online:ui`（真 Chrome 走代理，量首屏与懒加载）。
+    `SITE_TOKEN=... npm run online:ui`（真 Chrome，量首屏与懒加载）。
     令牌只从环境变量读，不落盘；`?t=` 那条兼容路径正好用来换会话。
   - **本地 `wrangler dev` 的会话 cookie 带 `Secure`**，在 `http://127.0.0.1` 下浏览器
     不会回传，带 cookie 调本地接口会 403。要验解析逻辑，直接用 node 调 `RULES` 的函数，

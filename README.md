@@ -63,7 +63,7 @@ npm run deploy
 部署后自检：
 
 ```bash
-npm run online    # 走本机代理查 /api/ping、/sw.js 逐字节比对、首页路由
+npm run online    # 查 /api/ping、/sw.js 逐字节比对、首页路由
 SITE_TOKEN=你的令牌 npm run online:ui   # 真浏览器：首屏指标 + 阅读器懒加载
 ```
 
@@ -76,10 +76,16 @@ GET /api/health    → 更新榜 Cron 心跳（feed.ageSec / stale）+ 各源健
 GET /robots.txt    → Disallow: /
 ```
 
-**本机访问不了 `*.workers.dev`**：DNS 被污染（解析到 `128.242.240.212` 这类非
-Cloudflare 地址），而且换真 IP 用 `--resolve` 也连不上——连接本身被断，不只是 DNS 错。
-`npm run online` 默认走 `http://127.0.0.1:7890`，换端口用 `ONLINE_PROXY=` 覆盖。
-根治办法是给 Worker 绑自定义域名，绑了之后 `ONLINE_BASE=https://你的域名 npm run online` 就不需要代理。
+**入口有两个，日常用自定义域名**：
+
+| 入口 | 本机可达 | 说明 |
+|---|---|---|
+| https://manga.bg365.dpdns.org | ✅ 直连 | 已绑自定义域名，写进 `wrangler.toml` 的 `routes` |
+| https://manga.zx5124347365313.workers.dev | ❌ 需代理 | DNS 被污染，解析到 `128.242.240.212` 这类非 Cloudflare 地址 |
+
+`*.workers.dev` 换真 IP 用 `--resolve` 也连不上——连接本身被断，不只是 DNS 错，
+所以 hosts 固定 IP 没用。两个验收脚本默认打自定义域名，只有把 `ONLINE_BASE`
+指到 workers.dev 时才走代理（`ONLINE_PROXY=` 可改端口）。
 
 **注意本机的一个坑**：wrangler 的授权凭证写在真实用户目录
 （`C:\Users\<你>\AppData\Roaming\xdg.config\.wrangler\`），而 CLI 会话有时用的是另一个

@@ -3,6 +3,14 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
+# 日常入口：已接入 Cloudflare 的域名，直连可达。
+# *.workers.dev 在大陆被 DNS 污染（解析到非 Cloudflare 地址，换真 IP 也连不上），
+# 所以那边只留作兜底。这个绑定是在控制台建的，写在这里是为了让配置自描述——
+# 换机器重新部署时不会丢。
+[[routes]]
+pattern = "manga.bg365.dpdns.org"
+custom_domain = true
+
 # 打开 Workers 日志与指标：dashboard 里能看请求量、异常和 CPU 超时
 [observability]
 enabled = true
