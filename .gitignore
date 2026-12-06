@@ -21,6 +21,9 @@ design/preview/
 # 会话附件（截图等，属于临时素材）
 .loomy-attachments/
 
+# ---- 临时排查产物（探针截图、抓下来的样例页）----
+.tmp/
+
 # ---- 系统 / 编辑器杂项 ----
 .DS_Store
 Thumbs.db

@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """搜索中转 relay
 
+【当前状态：无人使用】2026-12-06 漫士多、异次元下线后，Worker 里对 relay 的调用已删除
+（src/index.js 的 searchFetch 不再有 relay 分支）。本文件保留作为参考——VPS 上的
+systemd 服务可以停掉（systemctl disable --now manga-relay）。想重新启用时，除了跑起本服务，
+还要在 Worker 里把「searchFetch 走 RELAY_URL」那段加回来。
+
 背景：异次元（ycymh）这类站的搜索接口按 IP 封了 Cloudflare 出境 IP，但普通机房 IP 正常。
 这个脚本跑在自己的服务器上，只做一件事：
     GET /search?token=xxx&src=ycymh&key=海贼

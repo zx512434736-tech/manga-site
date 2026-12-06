@@ -15,19 +15,18 @@ id = "20c79090fd98401a94022dbe31edc327"
 [triggers]
 crons = ["*/10 * * * *"]
 
-# 只有两项非敏感的配置放这里。
+# 只有一项非敏感的配置放这里。
 # 敏感值一律用 `wrangler secret put` 存，绝不写进本文件：
 #   SITE_TOKEN   —— 站点访问令牌（你自己定）
-#   AES_KEY_HEX  —— 源站图片清单的解密密钥
+# （AES_KEY_HEX 是漫士多/异次元图片清单的解密密钥，两家源下线后已用不到，
+#   可以 `wrangler secret delete AES_KEY_HEX` 删掉；留着也不影响运行。）
 [vars]
-# 源站图床没命中任何 SOURCES.imgHosts 时的兜底 Referer
-IMG_REFERER = "https://manshiduo.org/"
-# 源站图片 CDN 白名单（代码里 SOURCES 的 imgHosts 也会自动并入）
-ALLOWED_IMG_HOSTS = "baipiaoguai.org,ecombdimg.com"
-
-# 下面两个是 secret（wrangler secret put），不写在这里：
-#   RELAY_URL    自建搜索中转的地址，必须是主机名（Worker 不能 fetch IP 字面量）
-#   RELAY_TOKEN  与 relay/relay.py 的 RELAY_TOKEN 一致
+# 图床没命中任何 SOURCES.imgHosts 时的兜底 Referer。留空 = 不带 Referer，
+# 现在两个源的图床都不校验来源，空着最不容易踩防盗链。
+IMG_REFERER = ""
+# 额外放行的图床（代码里 SOURCES 的 imgHosts 也会自动并入）
+# 目前两个源的图床都在各自 imgHosts 里，这里只留历史上还需要的一张兜底主机
+ALLOWED_IMG_HOSTS = "ecombdimg.com"
 
 # 前端页面 src/page.html 用 import 直接打进 Worker，
 # 需要让打包器知道 .html 按纯文本处理（不当成模块）。
