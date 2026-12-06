@@ -12,7 +12,8 @@
     "types": "tsc -p jsconfig.json",
     "test": "node --test",
     "deploy": "npm run build && npm run check && npm run test && wrangler deploy",
-    "online": "node tools/online-check.mjs"
+    "online": "node tools/online-check.mjs",
+    "online:ui": "node tools/online-browser.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

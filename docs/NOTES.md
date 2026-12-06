@@ -130,6 +130,12 @@ W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、�
     ——只适合调试边缘行为，不能当线上验收。
   - 根治：给 Worker 绑自定义域名（`routes` + 已接入 Cloudflare 的 zone），
     `workers_dev` 可以保留，污染就彻底无关了。
+  - 验收工具：`npm run online`（公开端点 + sw.js 哈希）／
+    `SITE_TOKEN=... npm run online:ui`（真 Chrome 走代理，量首屏与懒加载）。
+    令牌只从环境变量读，不落盘；`?t=` 那条兼容路径正好用来换会话。
+  - **本地 `wrangler dev` 的会话 cookie 带 `Secure`**，在 `http://127.0.0.1` 下浏览器
+    不会回传，带 cookie 调本地接口会 403。要验解析逻辑，直接用 node 调 `RULES` 的函数，
+    比在本地起服务绕鉴权快得多。
 - **凭证目录不一致**：授权写在真实用户目录，CLI 会话用的是另一个 `USERPROFILE` →
   `whoami` 说没登录。指定 `XDG_CONFIG_HOME` 即可。
 - 登录卡在 `localhost:8976` 回调（代理拦截）时用 `wrangler login --device`。

@@ -146,11 +146,15 @@ export const RULES = {
       // 第 i 张 = imgBaseUrl + i + '.webp'，totalPages 就是总页数
       images: async ({ text }) => {
         const pages = Number(pick(text, /var totalPages\s*=\s*parseInt\('(\d+)'\)/));
-        const m = /var imgBaseUrl\s*=\s*'([^']+)'\s*\+\s*\('([^']*)'/.exec(text);
+        // 两个字符串都要抓：uuid 可能为空，源站自己会退回用章节名当目录
+        const m = /var imgBaseUrl\s*=\s*'([^']+)'\s*\+\s*\('([^']*)'\s*(?:\|\|\s*'([^']*)')?\)/.exec(text);
         if (!m || !pages) return [];
-        // m[1] 已经以 / 结尾；uuid 为空时说明源站换了拼法，宁可报空也别拼出错的地址
-        if (!m[2]) return [];
-        const base = `${m[1]}${m[2]}/`;
+        // m[1] 已经以 / 结尾。老章节（预告、设定图、前几十话）没有 uuid，源站那句
+        // ('' || '048 玄甲六杰') 会走右边分支；实测按章节名拼的地址是能取到图的，
+        // 以前一律报空，等于把这些章节判成不可读。
+        const dir = m[2] || m[3];
+        if (!dir) return [];
+        const base = `${m[1]}${m[2] ? dir : encodeURIComponent(dir)}/`;
         return Array.from({ length: pages }, (_, i) => `${base}${i + 1}.webp`);
       },
     },

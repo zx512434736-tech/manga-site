@@ -64,6 +64,7 @@ npm run deploy
 
 ```bash
 npm run online    # 走本机代理查 /api/ping、/sw.js 逐字节比对、首页路由
+SITE_TOKEN=你的令牌 npm run online:ui   # 真浏览器：首屏指标 + 阅读器懒加载
 ```
 
 `/sw.js` 与仓库里的 `src/sw.txt` 哈希一致，才算「线上跑的就是当前这份代码」。
