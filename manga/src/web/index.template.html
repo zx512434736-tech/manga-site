@@ -69,6 +69,11 @@
   .badge{display:inline-block;margin-right:6px;padding:0 5px;border-radius:6px;
     background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.09);
     color:#b7c4d8;font-size:11px;line-height:16px;vertical-align:1px}
+  /* 同名作品里「更新更多」的那一条（搜索结果按同名聚类后标出来）。
+   * 做成封面角标而不是底部徽标：底部信息行本来就容易截断，多一个徽标会把「第100话」挤掉。 */
+  .picktag{position:absolute;left:0;top:0;z-index:2;padding:1px 7px;border-bottom-right-radius:9px;
+    background:var(--grad);color:var(--ink);font-size:10.5px;font-weight:700;
+    line-height:16px;letter-spacing:.6px}
   .notice{margin-top:14px;padding:10px 13px;border-radius:12px;background:rgba(94,234,212,.06);
     border:1px solid rgba(94,234,212,.22);
     color:#cfe6e2;font-size:12.5px;line-height:1.65}

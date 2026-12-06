@@ -28,6 +28,7 @@ import { RULES, escapeRe, unesc, pick, parseSearchByRule, parseWmanhuaChapters }
 // UA 放在共享模块里：规则文件（rules.js）里的钩子也可能要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
+import { clusterByTitle } from './titles.js';
 import { SOURCES } from './sources.js';
 import { makeSyncTools } from './sync.js';
 import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
@@ -1379,7 +1380,10 @@ export default {
           })
         );
 
-        const items = groups.flatMap((g) => g.items);
+        /* 各源结果拼起来之后按「同名」重排：同一部作品跨源相邻，组内最新话在前。
+         * 原来的顺序是按源分段的，同一部作品会一个在列表头、一个在列表尾，
+         * 读者没法对比哪个源更新得多。 */
+        const items = clusterByTitle(groups.flatMap((g) => g.items));
         return json({
           ok: true,
           q,

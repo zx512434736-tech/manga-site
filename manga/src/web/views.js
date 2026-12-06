@@ -260,7 +260,7 @@ import { openSwitch } from './comic.js';
           box.innerHTML = data.items.map((c) => `
             <div class="card">
               <a href="#/c/${esc(c.src)}/${esc(c.id)}">
-                <div class="cover${c.cover ? '' : ' ph'}">${coverInner(imgUrl(c.cover), c.title)}</div>
+                <div class="cover${c.cover ? '' : ' ph'}">${c.pick ? '<span class="picktag">最新</span>' : ''}${coverInner(imgUrl(c.cover), c.title)}</div>
                 <div class="ctitle">${esc(c.title || c.id)}</div>
                 <div class="cmeta"><span class="badge">${esc(c.label || c.src)}</span>${esc([c.author, c.latest].filter(Boolean).join(' · '))}</div>
               </a>
