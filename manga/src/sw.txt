@@ -2,7 +2,9 @@
  * 图片不在这里缓存：/img 在 Worker 的 Cache API 和浏览器里已经是 immutable 长缓存。
  */
 const SHELL = 'mk-shell-v2';
-const API = 'mk-api-v1';
+/* v1 → v2：改解析规则（男子汉分季）之前缓存的目录 JSON 全是旧的，
+ * 留在浏览器里会让「少了整整一季」看起来像没修好。升级时由 activate 一并清掉。 */
+const API = 'mk-api-v2';
 const API_PATHS = ['/api/comic', '/api/chapter'];
 const API_TTL = 3 * 60 * 1000;   // 3 分钟内直接用缓存，不打扰网络
 const API_MAX = 300;             // 最多留 300 份目录/章节 JSON，超出丢最旧的

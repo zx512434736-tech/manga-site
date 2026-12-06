@@ -246,6 +246,9 @@
     border-radius:14px;padding:16px 18px;font-size:13.5px;line-height:1.75}
   .errbox b{color:#ffd9ea}
   .errbox code{background:rgba(0,0,0,.35);padding:1px 5px;border-radius:4px;font-size:12px}
+  /* 出错时给出的下一步动作（重试 / 换源）：不能只报错不给路 */
+  .errbox .acts{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .errbox .acts .btn{font-size:13px;padding:8px 14px}
   .srcwarn{margin:0 0 16px;padding:11px 14px;border-radius:14px;background:rgba(255,196,120,.07);
     border:1px solid rgba(255,196,120,.22);color:#ffd9a8;font-size:13px;line-height:1.7}
   .srcwarn .dim{display:block;margin-top:3px;font-size:12px;color:#b99b76}
@@ -341,6 +344,12 @@
   .kebab{width:30px;height:30px;border-radius:999px;border:1px solid var(--line);
     background:rgba(255,255,255,.04);color:var(--dim);line-height:1;transition:.15s}
   .kebab:hover{color:#fff;border-color:rgba(94,234,212,.45)}
+  /* 书架分享图：预览层里的长图（高度随书目增长，用并排上限压住）
+   * 点一下展开放大看细节，再点收回——长图在手机上缩到 56vh 只剩缩略图大小 */
+  .share-img{display:block;max-width:100%;max-height:56vh;margin:14px auto 4px;cursor:zoom-in;
+    border-radius:12px;border:1px solid var(--line);background:#070a14}
+  .share-img.big{max-height:none;cursor:zoom-out}
+  .share-wait{padding:22px 0 10px;text-align:center;color:var(--dim);font-size:13px;line-height:1.9}
   .chips{margin:0 0 20px}
 
   /* ---------- 手机底部 Tab ---------- */
@@ -387,6 +396,32 @@
   const APP = document.getElementById('app');
   const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', gone: 'mk.gone', syncAt: 'mk.syncAt', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
   const comicCache = new Map();
+  /* 内存缓存的写入时间。以前是永久有效：改完解析规则后，只要这个标签页没整页刷新，
+   * 同一本书永远返回第一次的旧目录（男子汉少了一整季就是这么来的）。 */
+  const comicStamp = new Map();
+  const COMIC_MEM_TTL = 5 * 60 * 1000;
+  /* 解析指纹。服务端发页面时会把下面这个占位符换成当前解析代码的哈希，
+   * 所以「改了 chapters.js」这件事会随下一次页面加载自动传到浏览器。
+   * 页面是 no-store、每次网络取，比 Service Worker 的更新更早生效
+   * （实测浏览器要两次刷新才会换上新 SW，用户就一直在看上一版的旧目录）。 */
+  const APP_EPOCH = '__PSIG__';
+  /* 指纹变了就把 SW 里那批目录整批作废。离线时不清：清了也补不回来，
+   * 等联网那次加载再处理。 */
+  const epochReady = (async () => {
+    try {
+      if (localStorage.getItem('mk.epoch') === APP_EPOCH) return;
+      // 离线时清了也补不回来，别把标记写下去，等联网那次加载再处理
+      if (navigator.onLine === false) return;
+      localStorage.setItem('mk.epoch', APP_EPOCH);
+      if (!window.caches) return;
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k.indexOf('mk-api-') === 0).map((k) => caches.delete(k)));
+    } catch {}
+  })();
+  const rememberComic = (ck, data) => {
+    comicCache.set(ck, data);
+    comicStamp.set(ck, Date.now());
+  };
   // 刚核对出有新话的书：下次打开目录要绕过边缘缓存，否则角标显示 +2、目录还是 10 分钟前的旧话数
   const staleComic = new Set();
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
@@ -396,12 +431,13 @@
   let cleanup = null;
 
   // 与 Worker 里的 SOURCES 对应；label 用于书架卡片上的来源角标
+  // 漫士多（msd）、异次元（ycymh）已下线：源站本身连不上，不是加个 relay 能绕过去的。
+  // 书架里的旧条目会自动进「来源已下线」区块，点卡片就能换源。
   const SOURCES = {
-    msd: { label: '漫士多', readable: true, searchable: true, origin: 'https://manshiduo.org' },
-    // 异次元：搜索走自建 relay（CF 出口被源站按 IP 封），其余照常
-    ycymh: { label: '异次元', readable: true, searchable: true, origin: 'https://www.ycymh.com' },
     wmh1234: { label: '漫画1234', readable: true, searchable: true, origin: 'https://m.wmh1234.com' },
-    // 漫画狗、图库、MangaBZ 已移除。
+    wmanhua: { label: 'W漫画', readable: true, searchable: true, origin: 'https://www.wmanhua.com' },
+    // G站已移除（更新偏慢）。漫画狗、图库、MangaBZ 也已移除。
+    // 包子漫画（kukuc）2026-12-06 下线：最新话锁在它自己 App 里，永远慢一话。
     // 恢复时后端 SOURCES 和这里各补一行即可（书架里的旧条目会自动进「来源已下线」区块）。
   };
   const ALL = Object.keys(SOURCES);
@@ -553,6 +589,7 @@
   }
 
   async function api(path) {
+    await epochReady; // 版本变了就先清完旧缓存，别让这次请求又吃到上一版目录
     const res = await fetch(path, { headers: { accept: 'application/json' } });
     let data = {};
     try { data = await res.json(); } catch {}
@@ -712,26 +749,56 @@
    *  用于「刚查到有新话」这种必须看到最新目录的场景。平时别带，否则每次进目录都要等源站。 */
   async function getComic(id, src, fresh) {
     const ck = src + ':' + id;
-    if (!fresh && comicCache.has(ck)) return comicCache.get(ck);
-    const data = await api('/api/comic?id=' + encodeURIComponent(id) + '&src=' + src + (fresh ? '&fresh=1' : ''));
-    comicCache.set(ck, data);
+    if (!fresh && comicCache.has(ck) && Date.now() - (comicStamp.get(ck) || 0) < COMIC_MEM_TTL) {
+      return comicCache.get(ck);
+    }
+    await epochReady;
+    const url = '/api/comic?id=' + encodeURIComponent(id) + '&src=' + src + (fresh ? '&fresh=1' : '');
+    const res = await fetch(url, { headers: { accept: 'application/json' } });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) {
+      const err = new Error(data.hint || data.detail || data.error || ('HTTP ' + res.status));
+      err.code = data.error; err.status = res.status;
+      throw err;
+    }
+    /* 缓存里这份是上一版解析出来的（响应带解析指纹）：绕过 SW 和边缘缓存重取一次。
+     * 只在「刚部署完、SW 还没换」这一小段时间会命中，平时一次都不用。 */
+    if (!fresh && data.v && data.v !== APP_EPOCH) return getComic(id, src, true);
+    rememberComic(ck, data);
+    /* Service Worker 命中过期缓存时会打 x-sw: stale，并只在后台刷新——
+     * 于是「这次」看到的还是旧目录。改过解析规则的那阵子会被放大成「一直少一整季」，
+     * 所以这里补一次回源（fresh=1 连边缘缓存一起跳过），拿到就替换掉旧结果。 */
+    if (!fresh && res.headers.get('x-sw') === 'stale') {
+      const retry = await fetch(url + '&fresh=1', { headers: { accept: 'application/json' } })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (retry && retry.ok) {
+        rememberComic(ck, retry);
+        return retry;
+      }
+    }
     return data;
   }
 
-  const normalize = (c) => ({
-    id: c.comicId || c.id,
-    src: c.src || 'msd',
-    label: c.label || (SOURCES[c.src] || SOURCES.msd).label,
-    readable: c.readable !== false,
-    origin: c.origin || (SOURCES[c.src] || SOURCES.msd).origin,
-    title: c.title || '',
-    author: c.author || '',
-    cover: c.cover || '',
-    latest: c.latest || '',
-    series: c.series || '',
-    total: c.total || (c.chapters ? c.chapters.length : 0),
-    chapters: c.chapters || [],
-  });
+  const normalize = (c) => {
+    const s = c.src || 'msd'; // 'msd' 只是老条目的历史标记，已下线的源查不到 label，由调用方显示兜底
+    const def = SOURCES[s] || {};
+    return {
+      id: c.comicId || c.id,
+      src: s,
+      label: c.label || def.label || s,
+      readable: c.readable !== false,
+      origin: c.origin || def.origin || '',
+      title: c.title || '',
+      author: c.author || '',
+      cover: c.cover || '',
+      latest: c.latest || '',
+      series: c.series || '',
+      total: c.total || (c.chapters ? c.chapters.length : 0),
+      chapters: c.chapters || [],
+    };
+  };
 
   /** 阅读进度 / 已读的键：必须带源，否则图库和漫画1234 的纯数字 ID 会互相覆盖 */
   const itemKey = (src, id) => (src || 'msd') + ':' + id;
@@ -895,6 +962,337 @@
       });
     }
     save(LS.comics, list);
+  }
+
+  /* ---- 书架分享图 ----
+   * 为什么在前端画：封面本来就走 /img 同源代理，canvas 不会被污染；Worker 侧零 CPU 开销。
+   * 排序跟书架页保持一致，最多画 36 本（再多图会长到发不出去），页脚交代还有多少没画。
+   * 导出 JPEG 而不是 PNG：整张图都是不透明深色底，JPEG 小一个数量级，微信里发得动。 */
+
+  const SHARE_W = 1080;
+  const SHARE_PAD = 56;
+  const SHARE_COLS = 4;
+  const SHARE_GAP = 26;
+  const SHARE_MAX = 36;
+  const SHARE_FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
+
+  /** 圆角矩形路径（Safari 16 以下没有 ctx.roundRect） */
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  /** 左上/右上一团柔光，撑出跟站内一样的深空底 */
+  function paintGlow(ctx, x, y, r, color) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  }
+
+  /** 按 cover 裁切填满（等价 CSS 的 object-fit:cover） */
+  function drawCover(ctx, img, x, y, w, h, r) {
+    ctx.save();
+    roundRect(ctx, x, y, w, h, r);
+    ctx.clip();
+    const s = Math.max(w / img.width, h / img.height) || 1;
+    const dw = img.width * s;
+    const dh = img.height * s;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
+    ctx.save();
+    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, r);
+    ctx.strokeStyle = 'rgba(255,255,255,.10)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 没封面就用首字 + 青紫渐变顶一下 */
+  function drawCoverPh(ctx, title, x, y, w, h, r) {
+    ctx.save();
+    roundRect(ctx, x, y, w, h, r);
+    ctx.clip();
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, 'rgba(94,234,212,.16)');
+    g.addColorStop(1, 'rgba(167,139,250,.18)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.30)';
+    ctx.font = '700 54px ' + SHARE_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(firstChar(title), x + w / 2, y + h / 2);
+    ctx.restore();
+    ctx.save();
+    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, r);
+    ctx.strokeStyle = 'rgba(255,255,255,.10)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 标题折行：超出行数就在最后一行加省略号 */
+  function wrapTitle(ctx, text, maxW, maxLines) {
+    const chars = [...String(text || '').trim()];
+    const lines = [];
+    let cur = '';
+    for (const ch of chars) {
+      if (!cur && ch === ' ') continue;
+      if (cur && ctx.measureText(cur + ch).width > maxW) { lines.push(cur); cur = ch; }
+      else cur += ch;
+    }
+    if (cur) lines.push(cur);
+    if (lines.length <= maxLines) return lines;
+    const cut = lines.slice(0, maxLines);
+    let last = cut[maxLines - 1];
+    while (last && ctx.measureText(last + '…').width > maxW) last = last.slice(0, -1);
+    cut[maxLines - 1] = (last || '') + '…';
+    return cut;
+  }
+
+  function loadCover(src) {
+    return new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      const timer = setTimeout(() => resolve(null), 9000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); resolve(null); };
+      img.src = src;
+    });
+  }
+
+  /** 并发上限：一次 8 张，别把 /img 和源站同时打爆 */
+  async function mapLimit(list, limit, fn) {
+    const out = new Array(list.length);
+    let next = 0;
+    const run = async () => {
+      while (next < list.length) {
+        const i = next++;
+        out[i] = await fn(list[i], i);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) || 1 }, run));
+    return out;
+  }
+
+  /** 分享图沿用书架页当前的排序，不按「只看有更新」过滤——分享的是收藏，不是筛选结果 */
+  function sortedForShare() {
+    const list = shelf().filter((c) => SOURCES[c.src || 'msd']);
+    const sort = load('mk.sort', 'upd');
+    if (sort === 'title') {
+      return list.slice().sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN'));
+    }
+    if (sort === 'upd') {
+      const upd = updMap();
+      const hist = load(LS.hist, {});
+      return list.slice().sort((a, b) =>
+        (upd[itemKey(b.src, b.id)] || {}).ts - (upd[itemKey(a.src, a.id)] || {}).ts ||
+        (hist[itemKey(b.src, b.id)] || {}).ts - (hist[itemKey(a.src, a.id)] || {}).ts
+      );
+    }
+    return list;
+  }
+
+  async function buildShelfImage() {
+    const list = sortedForShare();
+    const items = list.slice(0, SHARE_MAX);
+    const covers = await mapLimit(items, 8, (c) => loadCover(imgUrl(c.cover)));
+
+    const pad = SHARE_PAD;
+    const gap = SHARE_GAP;
+    const cols = SHARE_COLS;
+    const cellW = Math.floor((SHARE_W - pad * 2 - gap * (cols - 1)) / cols);
+    const coverH = Math.round(cellW * 1.4);
+    const cellH = coverH + 16 + 2 * 30;
+    const rows = Math.ceil(items.length / cols);
+    const headH = 200;
+    const footH = 108;
+    const H = headH + rows * cellH + Math.max(0, rows - 1) * 30 + footH;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = SHARE_W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#070a14';
+    ctx.fillRect(0, 0, SHARE_W, H);
+    paintGlow(ctx, -40, -60, 820, 'rgba(94,234,212,.16)');
+    paintGlow(ctx, SHARE_W + 60, 120, 880, 'rgba(167,139,250,.17)');
+    paintGlow(ctx, SHARE_W * 0.55, H + 80, 900, 'rgba(255,92,173,.10)');
+
+    /* 头部：logo + 标题 + 数量日期，右上角落款 */
+    const lx = pad;
+    const ly = 58;
+    const ls = 58;
+    roundRect(ctx, lx, ly, ls, ls, 17);
+    const lg = ctx.createLinearGradient(lx, ly, lx + ls, ly + ls);
+    lg.addColorStop(0, '#5eead4');
+    lg.addColorStop(1, '#a78bfa');
+    ctx.fillStyle = lg;
+    ctx.fill();
+    ctx.fillStyle = 'rgba(7,10,20,.52)';
+    roundRect(ctx, lx + 13, ly + 15, 7, 28, 3.5); ctx.fill();
+    roundRect(ctx, lx + 26, ly + 11, 7, 32, 3.5); ctx.fill();
+    roundRect(ctx, lx + 39, ly + 17, 9, 24, 4.5); ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#f2f6ff';
+    ctx.font = '800 46px ' + SHARE_FONT;
+    ctx.fillText('我的书架', lx + ls + 22, ly + 38);
+
+    const d = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const dateStr = `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+    ctx.fillStyle = '#93a0b8';
+    ctx.font = '22px ' + SHARE_FONT;
+    ctx.fillText(`${list.length} 部收藏 · ${dateStr}`, lx + ls + 23, ly + 76);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(147,160,184,.9)';
+    ctx.font = '600 21px ' + SHARE_FONT;
+    ctx.fillText('漫栈', SHARE_W - pad, ly + 34);
+    ctx.fillStyle = 'rgba(147,160,184,.55)';
+    ctx.font = '17px ' + SHARE_FONT;
+    ctx.fillText(location.host, SHARE_W - pad, ly + 66);
+
+    ctx.beginPath();
+    ctx.moveTo(pad, headH - 26);
+    ctx.lineTo(SHARE_W - pad, headH - 26);
+    ctx.strokeStyle = 'rgba(255,255,255,.12)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    /* 网格：4 列，封面 1:1.4，标题两行 */
+    items.forEach((c, i) => {
+      const x = pad + (i % cols) * (cellW + gap);
+      const y = headH + Math.floor(i / cols) * (cellH + 30);
+      const img = covers[i];
+      if (img) drawCover(ctx, img, x, y, cellW, coverH, 14);
+      else drawCoverPh(ctx, c.title, x, y, cellW, coverH, 14);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#e9eefb';
+      ctx.font = '600 21px ' + SHARE_FONT;
+      wrapTitle(ctx, c.title || c.id, cellW, 2).forEach((ln, k) => {
+        ctx.fillText(ln, x, y + coverH + 34 + k * 29);
+      });
+    });
+
+    /* 页脚：落款 + 没画完的交代清楚 */
+    const fy = H - 52;
+    ctx.beginPath();
+    ctx.moveTo(pad, fy - 30);
+    ctx.lineTo(SHARE_W - pad, fy - 30);
+    ctx.strokeStyle = 'rgba(255,255,255,.10)';
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(147,160,184,.85)';
+    ctx.font = '20px ' + SHARE_FONT;
+    ctx.fillText('漫栈 · 自用漫画书架', pad, fy);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(147,160,184,.6)';
+    ctx.font = '18px ' + SHARE_FONT;
+    const rest = list.length - items.length;
+    ctx.fillText(rest > 0 ? `另有 ${rest} 部未展示` : `共 ${list.length} 部`, SHARE_W - pad, fy);
+
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('浏览器没能导出这张图');
+    return { blob, w: SHARE_W, h: H, total: list.length, shown: items.length, dateStr };
+  }
+
+  function openShareImage() {
+    // 连点会在上面叠好几层，生成一次要十几秒，先挡住
+    if (document.querySelector('.mask')) return;
+    const books = sortedForShare();
+    if (!books.length) return toast('书架是空的，没什么可分享的');
+
+    const m = document.createElement('div');
+    m.className = 'mask';
+    m.innerHTML = `
+      <div class="sheet">
+        <button class="btn close">关闭</button>
+        <h3>书架分享图</h3>
+        <div class="sub">正在把封面拼成一张图，马上就好。</div>
+        <div class="share-wait">正在加载 ${Math.min(books.length, SHARE_MAX)} 张封面<br>封面多的书要十几秒，请稍候</div>
+      </div>`;
+    document.body.appendChild(m);
+
+    let objUrl = '';
+    const close = () => {
+      m.remove();
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+    m.addEventListener('click', (e) => { if (e.target === m) close(); });
+    m.querySelector('.close').onclick = close;
+
+    buildShelfImage().then(({ blob, w, h, total, shown, dateStr }) => {
+      if (!m.isConnected) return;
+      objUrl = URL.createObjectURL(blob);
+      const name = `manga-shelf-${dateStr.replace(/\./g, '')}.jpg`;
+      const file = new File([blob], name, { type: 'image/jpeg' });
+      const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+      m.innerHTML = `
+        <div class="sheet">
+          <button class="btn close">关闭</button>
+          <h3>书架分享图</h3>
+          <div class="sub">${w}×${h} · 共 ${total} 部${shown < total ? `（画了前 ${shown} 部）` : ''}。
+            手机上点「分享」可以直接发出去，电脑上点「保存图片」。</div>
+          <img class="share-img" src="${objUrl}" alt="书架分享图">
+          <div class="cbtns">
+            <button class="btn primary" id="shSave">保存图片</button>
+            ${canShare ? '<button class="btn" id="shShare">分享</button>' : ''}
+          </div>
+        </div>`;
+      m.querySelector('.close').onclick = close;
+
+      const save = () => {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast('已保存到下载目录');
+      };
+      m.querySelector('#shSave').onclick = save;
+
+      // 长图在手机上只有缩略图大小，点一下展开到原比例再滚着看
+      const imgEl = m.querySelector('.share-img');
+      if (imgEl) imgEl.onclick = () => imgEl.classList.toggle('big');
+
+      const shareBtn = m.querySelector('#shShare');
+      if (shareBtn) {
+        shareBtn.onclick = async () => {
+          try {
+            await navigator.share({ files: [file], title: '我的书架' });
+          } catch (e) {
+            // 用户自己取消不算失败
+            if (!e || e.name !== 'AbortError') toast('分享没成功，可以改用「保存图片」');
+          }
+        };
+      }
+    }).catch((e) => {
+      if (!m.isConnected) return;
+      m.innerHTML = `
+        <div class="sheet">
+          <button class="btn close">关闭</button>
+          <h3>生成失败</h3>
+          <div class="sub">${esc(e && e.message ? e.message : String(e))}</div>
+        </div>`;
+      m.querySelector('.close').onclick = close;
+    });
   }
 
   /* ---- 书架备份：导出/导入 JSON，清缓存或换设备时不用重新加书 ---- */
@@ -1371,7 +1769,7 @@
         <a href="#/c/${esc(cs)}/${esc(c.id)}">
           <div class="cover${cover ? '' : ' ph'}">${coverInner(cover, c.title)}</div>
           <div class="ctitle">${esc(c.title || c.id)}</div>
-          <div class="cmeta"><span class="badge">${esc((SOURCES[cs] || SOURCES.msd).label)}</span>${meta}</div>
+          <div class="cmeta"><span class="badge">${esc((SOURCES[cs] || {}).label || cs)}</span>${meta}</div>
         </a>
         <button class="del" data-del="${esc(cs + ':' + c.id)}" title="从书架移除">✕</button>
       </div>`;
@@ -1405,6 +1803,13 @@
                     <option value="title"${sort === 'title' ? ' selected' : ''}>书名</option>
                   </select>
                   <button class="chip-toggle" id="updBtn" title="立刻去各源核对有没有新话（平时 30 分钟自动查一次）">检查更新</button>
+                  <button class="kebab" id="shareBtn" title="生成书架分享图" aria-label="生成书架分享图">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"
+                         stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px">
+                      <path d="M3.5 8.6h3l1.5-2.1a1.2 1.2 0 0 1 1-.5h6a1.2 1.2 0 0 1 1 .5l1.5 2.1h3a1 1 0 0 1 1 1v8.3a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1V9.6a1 1 0 0 1 1-1z"/>
+                      <circle cx="12" cy="13.4" r="3.4"/>
+                    </svg>
+                  </button>
                   <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
                 </div>
               </div>
@@ -1421,7 +1826,7 @@
                       </a>
                       <button class="del" data-del="${esc((c.src || 'msd') + ':' + c.id)}" title="从书架移除">✕</button>
                     </div>`).join('')}</div>
-                  <p class="dim" style="margin:8px 2px 0;font-size:12.5px">这些书来自已经下线的源（如思思、异次元）。点卡片会在现存的源里搜同名作品，已读进度按章节名接过去。</p>`
+                  <p class="dim" style="margin:8px 2px 0;font-size:12.5px">这些书来自已经下线的源（如漫士多、异次元、G站）。点卡片会在现存的源里搜同名作品，已读进度按章节名接过去。</p>`
                : ''}`}
       </div>
       ${tabbarHtml(searching ? 'search' : 'home')}`;
@@ -1458,6 +1863,8 @@
     };
     const moreBtn = document.getElementById('moreBtn');
     if (moreBtn) moreBtn.onclick = openBackup;
+    const shareBtn = document.getElementById('shareBtn');
+    if (shareBtn) shareBtn.onclick = openShareImage;
 
     async function submit(v) {
       v = (v || '').trim();
@@ -1468,7 +1875,9 @@
       if (target) {
         // 认得出的旧源（已经下线的），别让它掉进「源站没有这一部」这种误导性报错
         if (!SOURCES[target.src]) {
-          toast('这个源已经下线了。回书架点这部书的卡片可以换到现有的源。');
+          toast(target.src
+            ? '这个源已经下线了。回书架点这部书的卡片可以换到现有的源。'
+            : '这个地址不是本站支持的源，认不出是哪一部。');
           return;
         }
         try {
@@ -1649,8 +2058,11 @@
       const groups = (data.groups || []).filter((g) => FEED_SRCS.includes(g.src));
       const g = groups.find((x) => x.src === filter);
       if (meta) {
+        // 抓取失败时列表会沿用上一版快照（后端标 stale）：必须写出来，
+        // 否则「数据是旧的、封面又是死链」看起来就像本站坏了
         meta.innerHTML =
           (g ? `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || '失败') + '</b>' : g.count + ' 条'}` : '') +
+          (g && g.stale ? ' · <b class="bad">下面是旧榜</b>' : '') +
           (data.ts ? `${g ? ' · ' : ''}更新于 ${ago(Math.max(0, Date.now() - data.ts))}` : '');
       }
 
@@ -1703,18 +2115,21 @@
   /** 从输入里认出「这是某部漫画」：按域名判断源，取不出就返回 null（当关键词搜） */
   function parseTarget(v) {
     const s = String(v).trim();
-    let m = s.match(/manshiduo\.[a-z]+\/comic\/([A-Za-z0-9]+)/i);
-    if (m) return { src: 'msd', id: m[1] };
-    // 漫画1234 / 异次元必须先按域名认，否则会被下面 /comic/ 的通用规则误判成漫士多
-    m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
+    let m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
     if (m) return { src: 'wmh1234', id: m[1] };
-    // 异次元的漫画 id 是纯数字
-    m = s.match(/ycymh\.[a-z]+\/comic\/(\d+)/i);
-    if (m) return { src: 'ycymh', id: m[1] };
+    // W漫画的 id 也是纯数字，必须按域名先认
+    m = s.match(/wmanhua\.com\/comic\/(\d+)/i);
+    if (m) return { src: 'wmanhua', id: m[1] };
+    // 包子系（kukuc / 各种 baozimh 换皮）：源已下线，但地址还必须认出来，
+    // 否则粘进来会被下面的通用规则截成 id 去搜，蹦出一堆不相干的结果。
+    m = s.match(/(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i);
+    if (m) return { src: 'kukuc', id: m[1] };
+    // 别的站的 /comic/ 地址不猜源：各源 ID 体系互不相通，猜错会打开另一本书。
+    // 返回 src:'' 让调用方给出「这个源不支持」的明确提示，而不是拿 id 去搜出一堆不相干结果。
     m = s.match(/\/comic\/([A-Za-z0-9]+)/i);
-    if (m) return { src: 'msd', id: m[1] };
+    if (m) return { src: '', id: m[1] };
     // 只有长得像 ID 的才当 ID；漫画名里基本不会只有字母数字
-    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: 'msd', id: s };
+    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: '', id: s };
     return null;
   }
 
@@ -1745,15 +2160,35 @@
       renderComic(normalize(data));
       if (shelf().some((c) => (c.src || 'msd') === src && (String(c.id) === String(id) || sameBook(c, { src, title: data.title, author: data.author })))) putOnShelf(data, src);
     } catch (e) {
-      if (!rendered) {
-        APP.innerHTML = `
+      if (rendered) {
+        toast('刷新目录失败：' + e.message);
+        return;
+      }
+      /* 目录一页都拿不到时，用户最需要的是「还有别的办法」：
+       * ① 直接重试（源站抖动常常一次就好）；② 换个源——沿用书架里的书名去别的源搜同名，
+       * 换过去时阅读进度按「第 N 话」接上，书架条目就地替换，不用回书架重新搜一遍。 */
+      const known = (cached && cached.title) || '';
+      APP.innerHTML = `
         <div class="wrap">
           <div class="topnav"><a href="#/">← 书架</a></div>
           <div class="errbox"><b>目录取不回来</b><br />${esc(e.message)}<br />
-            <span class="dim">${esc(errTip(e.code))}</span></div>
+            <span class="dim">${esc(errTip(e.code))}</span>
+            <div class="acts">
+              <button class="btn" id="retryBtn">重试</button>
+              ${ALL.length > 1 ? '<button class="btn primary" id="swBtn">在其它源找这本</button>' : ''}
+            </div>
+            <div class="dim" style="margin-top:12px;font-size:12.5px">
+              ${known
+                ? '换源会在别的源里搜「' + esc(known) + '」，选中后书架条目和已读位置一起搬过去。'
+                : '换源也可以直接把别的源的同名作品地址粘进去。'}
+            </div>
+          </div>
         </div>`;
-      } else {
-        toast('刷新目录失败：' + e.message);
+      const retryBtn = document.getElementById('retryBtn');
+      if (retryBtn) retryBtn.onclick = () => viewComic(src, id);
+      const swBtn = document.getElementById('swBtn');
+      if (swBtn) {
+        swBtn.onclick = () => openSwitch({ id, src, title: known, chapters: (cached && cached.chapters) || [] });
       }
     }
   }
@@ -1879,7 +2314,7 @@
         <div id="swBody"><div class="empty">搜索中…</div></div>
         <div class="sub" style="margin-top:14px">搜不到就粘地址：把别的源的漫画页地址贴进来，也能直接换过去。</div>
         <div class="add" style="margin-top:8px">
-          <input id="swPaste" placeholder="https://manshiduo.org/comic/exdV9DBRk1" autocomplete="off" spellcheck="false" />
+          <input id="swPaste" placeholder="https://www.wmanhua.com/comic/623.html" autocomplete="off" spellcheck="false" />
           <button id="swGo">换过去</button>
         </div>
       </div>`;
@@ -1893,7 +2328,7 @@
     const goBtn = mask.querySelector('#swGo');
     const go = async () => {
       const t = parseTarget(paste.value);
-      if (!t) { toast('没认出这是哪个源的地址'); return; }
+      if (!t || !SOURCES[t.src]) { toast('没认出这是哪个受支持源的地址'); return; }
       goBtn.disabled = true;
       try {
         await doSwitch(comic, t.src, t.id);
@@ -1907,9 +2342,15 @@
     paste.onkeydown = (e) => { if (e.key === 'Enter') go(); };
 
     const body = mask.querySelector('#swBody');
+    // 不知道书名（不是从书架点进来的）就别拿 id 去搜——搜出来也是不相干的东西
+    const q = String(comic.title || '').trim();
+    if (!q) {
+      body.innerHTML = '<div class="empty">拿不到这本书的书名（它不是从书架打开的），搜索没法按名字匹配。把别的源的同名作品地址粘到下面就行。</div>';
+      return;
+    }
     Promise.all(
       searchable.map((k) =>
-        api('/api/search?q=' + encodeURIComponent(comic.title || comic.id) + '&src=' + k)
+        api('/api/search?q=' + encodeURIComponent(q) + '&src=' + k)
           .then((d) => (d.items || []).map((it) => ({ ...it, src: k, label: SOURCES[k].label })))
           .catch(() => [])
       )
@@ -2037,7 +2478,7 @@
     };
     save(LS.upd, upd);
 
-    comicCache.set(newSrc + ':' + newId, data);
+    rememberComic(newSrc + ':' + newId, data);
     toast('已换到' + SOURCES[newSrc].label + '：' + (data.title || newId));
     location.hash = '#/c/' + newSrc + '/' + newId;
   }
@@ -2047,10 +2488,14 @@
   function chapterUrl(src, comicId, chapterId, alt) {
     let u = '/api/chapter?id=' + encodeURIComponent(chapterId) + '&src=' + src +
       '&comic=' + encodeURIComponent(comicId);
-    // 同章号有重复上传时，把备选副本一起传过去
-    if (src === 'ycymh') u += '&alt=' + encodeURIComponent((alt || []).join(','));
+    // 同章号有重复上传时把备选副本一起带上（目录合并时记在 alt 里）。
+    // 现在的源都是「一话一个 id」，这条留着是为了将来接同类模板站点。
+    if (alt && alt.length) u += '&alt=' + encodeURIComponent(alt.join(','));
     return u;
   }
+
+  /** 取一话：所有源都由后端 /api/chapter 直接给好 images */
+  const fetchChapter = (src, comicId, chapterId, alt) => api(chapterUrl(src, comicId, chapterId, alt));
 
   function cacheChapter(key, data) {
     chapterCache.set(key, data);
@@ -2079,7 +2524,7 @@
 
     let p = prefetchPending.get(key);
     if (!p) {
-      p = api(chapterUrl(src, comicId, chapterId, alt))
+      p = fetchChapter(src, comicId, chapterId, alt)
         .then((d) => { cacheChapter(key, d); return d; })
         .finally(() => prefetchPending.delete(key));
       prefetchPending.set(key, p);
@@ -2114,12 +2559,12 @@
       APP.innerHTML = '<div class="rloading">载入中…</div>';
       try {
         try {
-          data = await api(chapterUrl(src, comicId, chapterId, altOf(comic)));
+          data = await fetchChapter(src, comicId, chapterId, altOf(comic));
         } catch (e) {
           // 目录还没回来时拿不到 alt；等目录到了再按同章号副本试一次
           if (!comic) comic = await comicP;
           if (!comic) throw e;
-          data = await api(chapterUrl(src, comicId, chapterId, altOf(comic)));
+          data = await fetchChapter(src, comicId, chapterId, altOf(comic));
         }
         cacheChapter(chKey, data);
       } catch (e) {
@@ -2135,14 +2580,29 @@
         </div>
         <div class="wrap" style="padding-top:76px">
           <div class="errbox"><b>${esc(e.message)}</b><br />${esc(hint)}<br />
-            <span class="dim">章节 ID：<code>${esc(chapterId)}</code></span></div>
+            <span class="dim">章节 ID：<code>${esc(chapterId)}</code></span>
+            <div class="acts">
+              <button class="btn" id="chRetry">重试</button>
+              <button class="btn primary" id="chSw">换个源</button>
+            </div>
+          </div>
         </div>`;
+        const chRetry = document.getElementById('chRetry');
+        if (chRetry) chRetry.onclick = () => viewReader(src, comicId, chapterId);
+        const chSw = document.getElementById('chSw');
+        if (chSw) {
+          chSw.onclick = () => openSwitch(
+            comic
+              ? { id: comic.id, src, title: comic.title, chapters: comic.chapters }
+              : { id: comicId, src, title: '', chapters: [] }
+          );
+        }
         return;
       }
     }
 
     comic = comic || await comicP;
-    // 章节地址统一带上漫画 id：异次元、漫画1234 的章节 URL 都需要它来拼
+    // 章节地址统一带上漫画 id：漫画1234、W漫画的章节 URL 都需要它来拼
     const chMeta = comic ? (comic.chapters || []).find((c) => c.id === chapterId) : null;
 
     const chs = comic ? comic.chapters : [];
@@ -2150,7 +2610,7 @@
     const chName = data.title || (idx >= 0 ? chs[idx].name : chapterId);
     // 标签页标题带上作品和话名：切回来一眼知道看到哪，书签也认得出来
     document.title = chName + (comic && comic.title ? ' · ' + comic.title : '') + ' · 漫栈';
-    // 源站页面给了上一/下一章就用它，没给（异次元）就按目录顺序推
+    // 源站页面给了上一/下一章就用它，没给就按目录顺序推
     const prevId = data.prev || (idx > 0 ? chs[idx - 1].id : null);
     const nextId = data.next || (idx >= 0 && idx < chs.length - 1 ? chs[idx + 1].id : null);
     const hist = load(LS.hist, {})[itemKey(src, comicId)];
@@ -2645,7 +3105,11 @@
     if (parts[0] === 'r' && parts[1] && parts[2] && parts[3]) p = viewReader(parts[1], parts[2], parts[3]);
     else if (parts[0] === 'u') p = viewUpdates();
     else if (parts[0] === 'c' && parts[1] && parts[2]) p = viewComic(parts[1], parts[2]);
-    else if (parts[0] === 'c' && parts[1]) p = viewComic('msd', parts[1]);
+    else if (parts[0] === 'c' && parts[1]) {
+      // 早期路由是 #/c/<id>，不带源：去书架里找这个 id 的条目，用它记录的源打开
+      const hit = shelf().find((b) => String(b.id) === parts[1]);
+      p = viewComic(hit && SOURCES[hit.src] ? hit.src : '', parts[1]);
+    }
     else if (parts[0] === 's') p = viewHome(decodeURIComponent(parts.slice(1).join('/')));
     else p = viewHome();
     Promise.resolve(p).catch((e) => {
