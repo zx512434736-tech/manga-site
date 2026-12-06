@@ -3,7 +3,7 @@
 
 
 import { APP, APP_EPOCH, epochReady, SOURCES } from './env.js';
-import { esc } from './text.js';
+import { esc, sortChapters } from './text.js';
 
   const comicCache = new Map();
   /* 内存缓存的写入时间。以前是永久有效：改完解析规则后，只要这个标签页没整页刷新，
@@ -98,7 +98,8 @@ import { esc } from './text.js';
       latest: c.latest || '',
       series: c.series || '',
       total: c.total || (c.chapters ? c.chapters.length : 0),
-      chapters: c.chapters || [],
+      // 源站列表顺序不可信，统一按话号排；下游「最新一话」「倒序目录」都依赖它
+      chapters: sortChapters(c.chapters || []),
     };
   };
 

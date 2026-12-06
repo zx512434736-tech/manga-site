@@ -579,6 +579,16 @@
   var itemKey = (src, id) => (src || "msd") + ":" + id;
   var shelfTitle = (s) => String(s || "").toLowerCase().replace(/[\s_\-—:：、,，.。!！?？()（）【】\[\]\/\\'"“”‘’·~～]+/g, "");
   var bookKey = (b) => (b.src || "msd") + "|" + shelfTitle(b.title);
+  var sortChapters = (list) => {
+    let last = -1;
+    const keyed = (list || []).map((ch, i) => {
+      const no = typeof ch.no === "number" ? ch.no : noFromName(ch.name);
+      if (no != null) last = no;
+      return { ch, i, k: no != null ? no : last + 0.5 };
+    });
+    keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+    return keyed.map((x) => x.ch);
+  };
 
   // src/web/shelf.js
   var goneMap = () => load(LS.gone, {});
@@ -850,7 +860,8 @@
       latest: c.latest || "",
       series: c.series || "",
       total: c.total || (c.chapters ? c.chapters.length : 0),
-      chapters: c.chapters || []
+      // 源站列表顺序不可信，统一按话号排；下游「最新一话」「倒序目录」都依赖它
+      chapters: sortChapters(c.chapters || [])
     };
   };
   var ERR_TIP = {

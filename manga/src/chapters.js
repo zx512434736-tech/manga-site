@@ -76,6 +76,14 @@ function cleanChapters(entries, maxAlt = 3, numberer = chapNo) {
   // 就算重复上传；副标题完全不同的（源站把两话错标成同一话）保留两条，别吞内容。
   const sameChapter = (a, b) => {
     if (a === b) return true;
+    // 第二季及以后标了季、另一条没标，是两话而不是重传：「第97话」与「第97话 第二季首话」
+    // 话号相同但各是一话（实测 105 张 / 148 张），并掉就等于吞掉一话。
+    // 季 1 不算标记——重传的标题常带「（第一季完结）」这种后缀，那还是同一话。
+    const later = (t) => {
+      const m = SEASON.exec(t);
+      return !!m && seasonOf(t) >= 2;
+    };
+    if (later(a) !== later(b)) return false;
     const x = stripNo(a);
     const y = stripNo(b);
     if (!x || !y) return true;
@@ -166,20 +174,31 @@ function seasonOf(name) {
  * 是同一话的重传，把整季 79 条并进第一季，目录里于是只剩第一季、最新停在「第一季完结」。
  * 这里按季累加偏移，让第 2 季从第 1 季最大话号之后接着排（206 + 79 = 285），
  * 排序、续读、「最新话」都跟着对。
+ *
+ * 但不是所有标了季的都重新数过：《星剑大师》第一季 1~147 话，源站把第二季首话
+ * 标成「第97话 第二季首话」——它延续的是总编号，不是第二季的第 1 话。
+ * 这种也加 147 的偏移就变成第 244 话，排到全目录最末，「最新一话」跟着错。
+ * 所以只有季内最小话号 ≤ RESTART_TOP（真的从第 1 话数起）的季才接偏移。
  */
+const RESTART_TOP = 3;
+
 function seasonNo(names) {
   const maxNo = new Map();
+  const minNo = new Map();
   for (const n of names) {
     const no = chapNo(String(n).replace(SEASON, ''));
     if (no == null) continue;
     const s = seasonOf(n);
     maxNo.set(s, Math.max(maxNo.get(s) || 0, no));
+    minNo.set(s, Math.min(minNo.get(s) ?? Infinity, no));
   }
   const offset = new Map();
   let acc = 0;
   for (const s of [...maxNo.keys()].sort((a, b) => a - b)) {
-    offset.set(s, acc);
-    acc += maxNo.get(s) || 0;
+    // 第一季是基准：它自己从第几话开始无所谓（目录常缺前几话），后面的季接它最大话号
+    const restart = s === 1 || (minNo.get(s) ?? 0) <= RESTART_TOP;
+    offset.set(s, restart ? acc : 0);
+    if (restart) acc += maxNo.get(s) || 0;
   }
   return (name) => {
     const no = chapNo(String(name).replace(SEASON, ''));

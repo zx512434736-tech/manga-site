@@ -191,9 +191,9 @@ test('makeNumberer：分季重编号（第一季排完，第二季接着数）',
   assert.equal(no('第2季 第79话'), 285);
 });
 
-test('cleanChapters 配 seasonNo：第二季不会被当成第一季的重传并掉', () => {
-  // 《男子汉》：第一季 1~206（目录里 1~35 已缺），第二季 1~79；不接偏移时整季被合并，
-  // 目录只剩第一季、最新停在「第206话 第一季完结」——正是线上遇到的问题。
+test('cleanChapters 配 seasonNo：第二季接着第一季排，不被当成重传并掉', () => {
+  // 《男子汉》：第一季 1~206（目录里 1~35 已缺），第二季 1~79；不接偏移时第二季会跟
+  // 第一季同号话撞在一起，目录顺序和「最新一话」都错。
   const entries = [
     { id: 'a', name: '第2季 第79话' },
     { id: 'b', name: '第2季 第1话' },
@@ -201,13 +201,36 @@ test('cleanChapters 配 seasonNo：第二季不会被当成第一季的重传并
     { id: 'd', name: '第79话' },
   ];
   const no = makeNumberer('seasonNo', entries.map((e) => e.name));
-  // 不接偏移：4 条被压成 3 条——「第2季 第79话」与「第79话」同号，后者退化成一个 alt
-  const merged = cleanChapters(entries, 3, chapNo);
-  assert.equal(merged.length, 3);
-  assert.deepEqual(merged.find((c) => c.no === 79).alt, ['d']);
+  // 不接偏移：第二季的话号落在第一季区间里，排在中间
+  const naive = cleanChapters(entries, 3, chapNo);
+  assert.ok(naive.every((c) => c.no == null || c.no <= 206), '不偏移时第二季不会排到 206 之后');
   const out = cleanChapters(entries, 3, no);
   assert.deepEqual(out.map((c) => c.name), ['第79话', '第206话 第一季完结', '第2季 第1话', '第2季 第79话']);
   assert.equal(out[out.length - 1].no, 285);
+});
+
+test('makeNumberer：第二季没从第 1 话重新数时，不接偏移', () => {
+  // 《星剑大师》：第一季 1~147，源站把第二季首话标成「第97话 第二季首话」，
+  // 它延续的是总编号。照搬偏移会算成 97+147=244，排到全目录最末，「最新一话」跟着错。
+  const names = ['第1话', '第96话', '第97话', '第147话', '第97话 第二季首话'];
+  const no = makeNumberer('seasonNo', names);
+  assert.equal(no('第147话'), 147);
+  assert.equal(no('第97话'), 97);
+  assert.equal(no('第97话 第二季首话'), 97, '延续编号的季不该再加第一季的话数');
+});
+
+test('cleanChapters：同号但一条标了季、一条没标，是两话不能合并', () => {
+  // 两条内容各是一话（实测 105 张 / 148 张），并掉就等于吞掉一话
+  const entries = [
+    { id: 'a', name: '第97话' },
+    { id: 'b', name: '第97话 第二季首话' },
+    { id: 'c', name: '第147话 (AI翻译)' },
+  ];
+  const no = makeNumberer('seasonNo', entries.map((e) => e.name));
+  const out = cleanChapters(entries, 3, no);
+  assert.deepEqual(out.map((c) => c.name), ['第97话', '第97话 第二季首话', '第147话 (AI翻译)']);
+  assert.deepEqual(out[0].alt, []);
+  assert.equal(out[out.length - 1].no, 147);
 });
 
 test('规则端到端：漫画1234 的《男子汉》第二季要排在最新', () => {

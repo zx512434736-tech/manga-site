@@ -76,4 +76,21 @@ const shelfTitle = (s) =>
  */
 const bookKey = (b) => (b.src || 'msd') + '|' + shelfTitle(b.title);
 
-export { esc, imgUrl, firstChar, coverInner, maxNoOf, noFromName, itemKey, shelfTitle, bookKey };
+/** 目录按话号排一遍。源站列表顺序不保证——漫画1234 会把后补的「第97话 第二季首话」
+ *  塞在目录末尾，前端再一倒序，它就顶到「最新一话」的位置上，看着像第 97 话重复。
+ *  无话号的条目（预告、设定图）跟着它前面那一话走：既不被扔到最前，也不会丢。
+ * @param {Array<{ name?: string, no?: number|null }>} [list]
+ * @returns {Array<any>}
+ */
+const sortChapters = (list) => {
+  let last = -1;
+  const keyed = (list || []).map((ch, i) => {
+    const no = typeof ch.no === 'number' ? ch.no : noFromName(ch.name);
+    if (no != null) last = no;
+    return { ch, i, k: no != null ? no : last + 0.5 };
+  });
+  keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+  return keyed.map((x) => x.ch);
+};
+
+export { esc, imgUrl, firstChar, coverInner, maxNoOf, noFromName, sortChapters, itemKey, shelfTitle, bookKey };
