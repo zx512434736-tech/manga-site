@@ -441,9 +441,6 @@ import { openSwitch } from './comic.js';
     // W漫画的 id 也是纯数字，必须按域名先认
     m = s.match(/wmanhua\.com\/comic\/(\d+)/i);
     if (m) return { src: 'wmanhua', id: m[1] };
-    // 漫画鱼：作品页 /9009、章节页 /9009/531.html，id 也是纯数字，同样先按域名认
-    m = s.match(/manhuayu88\.com\/(\d+)/i);
-    if (m) return { src: 'manhuayu', id: m[1] };
     // 包子系（kukuc / 各种 baozimh 换皮）：源已下线，但地址还必须认出来，
     // 否则粘进来会被下面的通用规则截成 id 去搜，蹦出一堆不相干的结果。
     m = s.match(/(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i);

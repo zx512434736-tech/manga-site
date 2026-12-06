@@ -32,11 +32,6 @@
  *   图库（tuku）、MangaBZ 移除：解析规则一并删了，留着只会让检查工具给已经不通的源发 PASS。
  *   G站（godamh，包子系换皮站）移除：更新比别的源慢一截，追更体验不如现有两源；
  *     想恢复要把「章节表/图片走 v2 接口 + 浏览器解码」整套反向做一遍。
- *
- * 2026-12-07 接入漫画鱼（manhuayu）：图清单是 AES-128-CBC 密文，密钥固定、全站共用，
- * 已经用 WebCrypto 在 Worker 里解（见 rules.js 的 parseManhuayuChapter），不再需要
- * 把 crypto-js 打进页面。图床 six.mhpic.net 校验 Referer，裸请求 403，所以 referer 必须填；
- * mwappimgs.cc 只出现在少数老作品的封面上，一并放行。
  */
 
 export const SOURCES = {
@@ -58,17 +53,6 @@ export const SOURCES = {
     origin: 'https://www.wmanhua.com',
     referer: 'https://www.wmanhua.com/',
     imgHosts: ['wmanhua.com'],
-    readable: true,
-    searchable: true,
-  },
-
-  manhuayu: {
-    key: 'manhuayu',
-    label: '漫画鱼',
-    kind: 'manhuayu',
-    origin: 'https://m.manhuayu88.com',
-    referer: 'https://m.manhuayu88.com/',
-    imgHosts: ['mhpic.net', 'manhuayu88.com', 'mwappimgs.cc'],
     readable: true,
     searchable: true,
   },

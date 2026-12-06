@@ -511,16 +511,6 @@
       imgHosts: ["wmanhua.com"],
       readable: true,
       searchable: true
-    },
-    manhuayu: {
-      key: "manhuayu",
-      label: "漫画鱼",
-      kind: "manhuayu",
-      origin: "https://m.manhuayu88.com",
-      referer: "https://m.manhuayu88.com/",
-      imgHosts: ["mhpic.net", "manhuayu88.com", "mwappimgs.cc"],
-      readable: true,
-      searchable: true
     }
   };
 
@@ -2195,8 +2185,6 @@
     if (m) return { src: "wmh1234", id: m[1] };
     m = s.match(/wmanhua\.com\/comic\/(\d+)/i);
     if (m) return { src: "wmanhua", id: m[1] };
-    m = s.match(/manhuayu88\.com\/(\d+)/i);
-    if (m) return { src: "manhuayu", id: m[1] };
     m = s.match(/(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i);
     if (m) return { src: "kukuc", id: m[1] };
     m = s.match(/\/comic\/([A-Za-z0-9]+)/i);

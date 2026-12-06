@@ -4,7 +4,7 @@
 浏览器打开就是书架，追更、阅读进度全在本地 localStorage。
 
 - 线上：Cloudflare Worker（单文件 Worker + 单页 PWA）
-- 源：漫画1234 / W漫画 / 漫画鱼（解析规则驱动，加源只写正则；漫画鱼的图清单是 AES 密文，用 WebCrypto 在 Worker 里解）
+- 源：漫士多 / 异次元 / 漫画1234（解析规则驱动，加源只写正则）
 - 成本：Workers 免费额度内，无 R2 / 无 D1 / 无数据库
 
 ---

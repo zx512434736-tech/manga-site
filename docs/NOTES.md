@@ -37,7 +37,6 @@
 |---|---|---|---|---|
 | 漫画1234 wmh1234 | GET 正常 | 正常 | JS 跳转壳 → 再抓阅读页 | 图床**不需要** Referer |
 | W漫画 wmanhua | GET `/search?query=` 正常（模糊偏宽，会凑满 24 条） | **详情页只嵌最新 12 话**，全量走 `POST /comic/<id>` | 明文 `totalPages` + `imgBaseUrl` | 自建 CDN，**Referer 和 UA 都不校验** |
-| 漫画鱼 manhuayu | GET `/search?q=` 正常 | 正常（531 话一次给全） | **AES-128-CBC 密文**，见下 | `six.mhpic.net`，**裸请求 403，必须带 Referer** |
 
 W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、异次元下线后，站点只剩它和漫画1234）。三个要点：
 
@@ -49,28 +48,6 @@ W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、�
    路径里的 `uuid` 是每话一个，所以每话仍要抓一次章节页（1 次请求，和别的源持平）。
 3. **目录里混了 15 条通知**（休更公告/加更通知/抽奖活动）。`parseWmanhuaChapters` 只过滤
    **没有话号**的通知类条目，有话号的章节名里带「活动」也不会被误伤（444 → 429 条）。
-
-漫画鱼（m.manhuayu88.com）是 2026-12-07 接入的第三源。它和已下线的「zhuimh 模板」是同一类做法：
-图清单不在 HTML 里，页面只有一句 `var params = '<base64>'`，靠 `cms-*.js` 里被 jsjiami 混淆的
-`CMS.chapter.decrypt` 解。**但这次没有把 crypto-js 拖进来**——逆向出算法后用 WebCrypto 在 Worker 里解：
-
-1. 密钥固定 16 字节 ASCII（`5V&RoR%Jf@pJPydF`），全站共用，不随作品/章节/域名变；
-2. base64 解出来的**前 16 字节是 IV，后面才是密文**（页面那句 `AES.decrypt` 把整段都当密文喂进去，
-   第一块解出来是垃圾，靠 IV 对齐才让后面每块都对；我们直接切干净，不复制这个怪癖）；
-3. AES-128-CBC + PKCS#7，明文是 JSON，`chapter_images` 里是明文 https 图址。
-
-三个配套结论：
-- **话号取地址里的序号**（`/9009/531.html` → 531）。标题是「卷四 18 观山水」「第一条：生祀」这种
-  卷内写法，`chapNo` 连「第X条」都不认；地址数字本身就是全局序号，于是加了 `numberer: 'seqNo'`
-  （`cleanChapters` 现在把整条 entry 传给 numberer，不只给 name）。
-- **目录只认 `<li data-chapter_id>` 里的 `<a>`**。页面顶部「开始阅读」按钮也指向 `/9009/1.html`，
-  按 `<a>` 通抓会把它当成第一章（名字还叫「开始阅读」）。
-- **图床校验 Referer**：`six.mhpic.net` 裸请求 403、带 `https://m.manhuayu88.com/` 才给图，
-  所以 `sources.js` 的 `referer` 不能留空（`/img` 的 `refererFor` 就是按源取的）。
-  `mwappimgs.cc` 只出现在少数老作品的封面上，一并放进 `imgHosts`。
-
-回归：`test/rules-manhuayu.test.mjs` 里存了一份真实抓下来的 `params`（`test/fixtures/`），
-密钥或密文布局一变就 FAIL——现象是「图片清单是空的」，不锁住很难看出是解密坏了。
 
 ### 已评估并移除的源
 
