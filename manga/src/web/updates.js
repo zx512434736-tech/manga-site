@@ -16,6 +16,22 @@ import { shelf } from './shelf.js';
 
   const UPD_BATCH = 30;          // 与服务端单次上限一致，少发 1/3 的请求
   const UPD_EVERY = 30 * 60 * 1000; // 两次自动检查的最小间隔
+  /* 分批之间的并发度。串行时 300 部要跑 10 批、每批等一轮源站，总共几十秒；
+   * 并发 2 批把总时长压掉一半左右，同时不把源站瞬时压力翻太多（服务端还有 15 分钟缓存兜底）。
+   * 不再往上加：再快就是在拿「被源站限流」换几秒钟。 */
+  const UPD_PARALLEL = 2;
+
+  /** 极简并发池：同时最多跑 n 个任务，其余排队。失败由调用方自己吞掉 */
+  async function runPool(items, n, fn) {
+    let next = 0;
+    const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        await fn(items[i], i);
+      }
+    });
+    await Promise.all(workers);
+  }
 
   const updMap = () => load(LS.upd, {});
   const updLastAt = () => Number(load(LS.updts, 0)) || 0;
@@ -109,8 +125,9 @@ import { shelf } from './shelf.js';
     try {
       const keys = list.map((c) => (c.src || 'msd') + ':' + c.id);
       const upd = updMap();
-      for (let i = 0; i < keys.length; i += UPD_BATCH) {
-        const chunk = keys.slice(i, i + UPD_BATCH);
+      const chunks = [];
+      for (let i = 0; i < keys.length; i += UPD_BATCH) chunks.push(keys.slice(i, i + UPD_BATCH));
+      await runPool(chunks, UPD_PARALLEL, async (chunk) => {
         try {
           const d = await api('/api/updates?list=' + encodeURIComponent(chunk.join(',')));
           (d.list || []).forEach((x) => { if (x && x.key) upd[x.key] = x; });
@@ -120,7 +137,7 @@ import { shelf } from './shelf.js';
         } catch {
           /* 这一批失败就跳过，下次进书架再试；不要让一处报错挡住其它书 */
         }
-      }
+      });
 
       // 顺手把书架里的话数更新成源站最新值（角标在没有 maxNo 时用 total 兜底）
       const items = shelf();

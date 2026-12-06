@@ -1696,7 +1696,16 @@ export default {
          * 这也让「边缘缓存被逐出」之后的冷启动不必重走一遍源站。 */
         const kvKey = chStoreKey({ src: src.key, comicId, id, alt: rawAlt });
         const stored = await kvGetChapter(env, kvKey);
-        if (stored && !forceFresh) return chapterPayload(src, id, stored, 'KV');
+        if (stored && !forceFresh) {
+          /* 命中 KV 顺手把结果写回边缘缓存。
+           * 以前这里直接 return：边缘 30 分钟一过期，下一次打开又得读一次 KV（一次跨区往返），
+           * 而这一话的清单根本不会变。回填之后同一次阅读会话里翻回来看，就是纯边缘命中。
+           * 注意 KV 命中也可能来自「源站已挂、用本地清单」的场景，所以这里不带 stale 标记，
+           * 前端拿到的仍是正常的一话；真要源站数据，请求里带 fresh=1 即可绕过。 */
+          const out = chapterPayload(src, id, stored, 'KV');
+          cachePut(ck, out, CHAPTER_TTL, ctx);
+          return out;
+        }
 
         // 漫画1234 的章节地址是 /comic/<漫画id>/<章节id>.html，需要前端把 comic 带过来
         // 10 秒而不是 12 秒：后面还要再跳一次阅读页，两边加起来必须留在 Workers 的 30 秒内

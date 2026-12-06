@@ -906,6 +906,17 @@
   // src/web/updates.js
   var UPD_BATCH = 30;
   var UPD_EVERY = 30 * 60 * 1e3;
+  var UPD_PARALLEL = 2;
+  async function runPool(items, n, fn) {
+    let next = 0;
+    const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        await fn(items[i], i);
+      }
+    });
+    await Promise.all(workers);
+  }
   var updMap = () => load(LS.upd, {});
   var updLastAt = () => Number(load(LS.updts, 0)) || 0;
   function updAgoTxt() {
@@ -978,8 +989,9 @@
     try {
       const keys = list.map((c) => (c.src || "msd") + ":" + c.id);
       const upd = updMap();
-      for (let i = 0; i < keys.length; i += UPD_BATCH) {
-        const chunk = keys.slice(i, i + UPD_BATCH);
+      const chunks = [];
+      for (let i = 0; i < keys.length; i += UPD_BATCH) chunks.push(keys.slice(i, i + UPD_BATCH));
+      await runPool(chunks, UPD_PARALLEL, async (chunk) => {
         try {
           const d = await api("/api/updates?list=" + encodeURIComponent(chunk.join(",")));
           (d.list || []).forEach((x) => {
@@ -990,7 +1002,7 @@
           paintBadges();
         } catch {
         }
-      }
+      });
       const items = shelf();
       let dirty = false;
       for (const it of items) {
