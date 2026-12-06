@@ -1,4 +1,39 @@
 {
+  "manhuayu-chapter.html": {
+    "rule": "manhuayu",
+    "type": "chapter",
+    "expect": {
+      "images": 56,
+      "network": false,
+      "first": "https://six.mhpic.net/static/upload3/book/id/7708/31533186/cb287598e5892bc7182b51b5aa664e1a.webp",
+      "error": ""
+    }
+  },
+  "manhuayu-comic.html": {
+    "rule": "manhuayu",
+    "type": "comic",
+    "comicId": "9009",
+    "expect": {
+      "title": "传武",
+      "chapters": 531
+    }
+  },
+  "manhuayu-recent.html": {
+    "rule": "manhuayu",
+    "type": "recent",
+    "expect": {
+      "count": 28,
+      "sample": "女王之刃"
+    }
+  },
+  "manhuayu-search.html": {
+    "rule": "manhuayu",
+    "type": "search",
+    "expect": {
+      "count": 9,
+      "sample": "传武"
+    }
+  },
   "wmanhua-chapter.html": {
     "rule": "wmanhua",
     "type": "chapter",

@@ -94,7 +94,8 @@ function cleanChapters(entries, maxAlt = 3, numberer = chapNo) {
   let lastNo = null;
   let seq = 0;
   for (const e of entries) {
-    const no = numberer(e.name);
+    // 第二个参数是整条 entry：有的源话号不在标题里（漫画鱼看地址里的序号），只给 name 算不出来
+    const no = numberer(e.name, e);
     if (no == null) {
       nulls.push({ name: e.name, key: norm(e.name), id: e.id, anchor: lastNo, order: seq++ });
       continue;
@@ -154,6 +155,17 @@ function wmhNo(name) {
   const m = /^(\d{1,4})\s*[话話章回]/.exec(String(name).trim());
   if (m) return Number(m[1]);
   return chapNo(name);
+}
+
+/**
+ * 漫画鱼的章节标题是「卷四 18 观山水」「第一条：生祀」「全一话」这种卷内/条目写法，
+ * 靠标题算不出跨卷的连续话号（chapNo 连「第X条」都不认）。但它的章节地址
+ * /9009/531.html 里的数字就是全局序号，直接拿它当话号最省事也最准。
+ * 拿不到数字 id 就交回 null，让 cleanChapters 当「无话号条目」按位置插回去。
+ */
+function seqNo(name, entry) {
+  const id = String((entry && entry.id) || '');
+  return /^\d{1,6}$/.test(id) ? Number(id) : null;
 }
 
 /* ---------- 分季重编号（漫画1234 的《男子汉》这类） ---------- */
@@ -217,6 +229,7 @@ function makeNumberer(kind, names) {
     return (n) => (YC_JUNK.test(n) ? null : ycGlobalNo(n, ctx));
   }
   if (kind === 'wmhNo') return wmhNo;
+  if (kind === 'seqNo') return seqNo;
   if (kind === 'seasonNo') return seasonNo(names);
   return chapNo;
 }
@@ -324,11 +337,11 @@ const PARSER_SIG =
   'p' +
   fnv1a(
     [
-      cnToNum, chapNo, cleanChapters, wmhNo, seasonOf, seasonNo, makeNumberer,
+      cnToNum, chapNo, cleanChapters, wmhNo, seqNo, seasonOf, seasonNo, makeNumberer,
       ycVolOf, ycAnchors, ycLocalOffset, ycGlobalNo, YC_JUNK,
     ]
       .map(String)
       .join('\u0000')
   );
 
-export { cnToNum, chapNo, cleanChapters, makeNumberer, ycVolOf, wmhNo, seasonNo, PARSER_SIG };
+export { cnToNum, chapNo, cleanChapters, makeNumberer, ycVolOf, wmhNo, seqNo, seasonNo, PARSER_SIG };

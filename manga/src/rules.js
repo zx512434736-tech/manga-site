@@ -7,6 +7,65 @@ import { wmhNo } from './chapters.js';
 // 移动端 UA 放 ua.js：rules.js 是独立模块，不能引用 index.js 里的局部常量
 import { MOBILE_UA } from './ua.js';
 
+/* ---------- 漫画鱼：章节图清单是 AES-128-CBC 密文 ----------
+ * 章节页里只有一句 `var params = '<base64>'`，解密函数藏在混淆过的 cms-*.js 里。
+ * 2026-12-07 逆向结论：
+ *   - 密钥固定 16 字节 ASCII，全站共用，不随作品/章节/域名变
+ *   - base64 解出来的前 16 字节是 IV，后面才是密文（页面那句 AES.decrypt 把整段都
+ *     当密文喂进去，第一块解出来是垃圾，靠 IV 对齐才让后面每块都对；我们直接切干净）
+ *   - AES-128-CBC + PKCS#7，明文是 JSON，图址在 chapter_images 里，明文 https 地址
+ * 走 WebCrypto，不用把 48KB 的 crypto-js 拖进 Worker（那才是真正接不进来的原因）。 */
+const MY_KEY = new TextEncoder().encode('5V&RoR%Jf@pJPydF');
+
+/** 页面里那串是 JS 字符串字面量：`\u002b`、`\/` 这类转义必须先还原，否则 base64 解出来是错的 */
+export function jsUnescape(s) {
+  return String(s).replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (m, e) => {
+    if (e.length === 5 && e[0] === 'u') return String.fromCharCode(parseInt(e.slice(1), 16));
+    if (e.length === 3 && e[0] === 'x') return String.fromCharCode(parseInt(e.slice(1), 16));
+    return e === 'n' ? '\n' : e === 'r' ? '\r' : e === 't' ? '\t' : e;
+  });
+}
+
+/**
+ * 漫画鱼章节页 → { images, title }。
+ * 密钥/格式一变就整站取不到图，所以这条路径有专门的回归用例（test/rules-manhuayu.test.mjs
+ * 里存了一份真实 params）。解不开就当没有图，让上层报「清单是空的」而不是抛个看不懂的
+ * DOMException。
+ */
+export async function parseManhuayuChapter(text) {
+  const m = /var\s+params\s*=\s*'((?:[^'\\]|\\.)*)'/.exec(String(text));
+  if (!m) return { images: [], title: '' };
+  let bin;
+  try {
+    bin = atob(jsUnescape(m[1]));
+  } catch {
+    return { images: [], title: '' }; // 不是 base64（下架页/占位页）
+  }
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  // IV(16) + 密文；太短说明这句 params 不是图清单（比如下架页的占位）
+  if (buf.length < 32) return { images: [], title: '' };
+  let plain;
+  try {
+    const key = await crypto.subtle.importKey('raw', MY_KEY, 'AES-CBC', false, ['decrypt']);
+    plain = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: buf.subarray(0, 16) }, key, buf.subarray(16));
+  } catch {
+    return { images: [], title: '' };
+  }
+  let j = null;
+  try {
+    j = JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    return { images: [], title: '' };
+  }
+  // 有的章节走本地图（chapter_local_images），chapter_images 为空时退过去
+  const list = (j.chapter_images && j.chapter_images.length ? j.chapter_images : j.chapter_local_images) || [];
+  return {
+    images: list.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)),
+    title: String(j.chapter_title || ''),
+  };
+}
+
 export const RULES = {
   /* ---------- 漫画1234：章节页是 JS 跳转壳，图片在 reader.hqread.cc 阅读页 ---------- */
   wmh1234: {
@@ -180,6 +239,59 @@ export const RULES = {
       latest: /class="comic-latest-chapter"[^>]*>([^<]*)</,
       // 首页给的是 ISO 时间（2026-12-06T19:20:39+08:00），显示部分已经是「12-06 19:20」
       time: /<time datetime="[^"]*">([^<]*)</,
+    },
+  },
+  /* ---------- 漫画鱼：图清单是 AES 密文（见文件顶部 parseManhuayuChapter） ---------- */
+  manhuayu: {
+    paths: {
+      // 作品页就是 /<id>，章节页是 /<id>/<序号>.html
+      comic: (id) => `/${id}`,
+      chapter: (id, comicId) => `/${comicId}/${id}.html`,
+      search: (q) => `/search?q=${encodeURIComponent(q)}`,
+      // 首页「最近更新」只有 10 条且不带最新话，/update 有 30 条、卡片结构一样
+      recent: '/update',
+    },
+    comic: {
+      title: /<h1 class="name">([^<]+)<\/h1>/,
+      // 「GK工坊 图：Blacksad黑猫」——作者和画师挤在同一个 div 里，图标后面才是文字
+      author: /<div class="comic_hot"><i[^>]*><\/i>([^<]*)</,
+      // 封面是背景图：<div class="comic_cover" style="background-image: url('…/cover/9009.webp')">
+      cover: /class="comic_cover" style="background-image: url\('([^']+)'\)/,
+      // 只认目录里的 <li>：页面顶部「开始阅读」按钮也指向 /<id>/1.html，
+      // 按 <a> 通抓会把它当成第一章（名字还叫「开始阅读」）
+      chapters: (ctx) =>
+        new RegExp(
+          `<li data-chapter_id="\\d+">\\s*<i></i>\\s*<a href="/${escapeRe(ctx.comicId)}/(\\d+)\\.html">([^<]*)</a>`,
+          'g'
+        ),
+      // 目录本身是旧→新，别再翻一遍
+      pageOrder: 'asc',
+      // 标题是「卷四 18 观山水」「第一条：生祀」，算不出跨卷话号；地址里的数字才是全局序号
+      numberer: 'seqNo',
+      latest: 'last-chapter',
+    },
+    chapter: {
+      images: ({ text }) => parseManhuayuChapter(text),
+    },
+    search: {
+      item: /<div class="cell comic-item">/,
+      require: /class="field-info"/,
+      id: /<a href="\/(\d+)">/,
+      // 封面是懒加载：真地址在 data-original 上，src 里没有
+      cover: /data-original="([^"]+)"/,
+      coverMust: /\.(webp|jpg|jpeg|png)/i,
+      title: /<h3 class="title">([^<]+)<\/h3>/,
+      latest: /<div class="txt">\s*([^<]*?)\s*<\/div>/,
+    },
+    // /update 和搜索页同一套 comic-item 卡片，直接复用字段正则
+    recent: {
+      item: /<div class="cell comic-item">/,
+      require: /class="field-info"/,
+      id: /<a href="\/(\d+)">/,
+      cover: /data-original="([^"]+)"/,
+      coverMust: /\.(webp|jpg|jpeg|png)/i,
+      title: /<h3 class="title">([^<]+)<\/h3>/,
+      latest: /<div class="txt">\s*([^<]*?)\s*<\/div>/,
     },
   },
 

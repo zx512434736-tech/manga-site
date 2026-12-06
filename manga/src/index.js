@@ -609,7 +609,7 @@ function parseComicByRule(text, rule, opts = {}) {
   const numberer = makeNumberer(r.numberer, entries.map((e) => e.name));
   const chapters = r.merge
     ? cleanChapters(ordered, 3, numberer)
-    : ordered.map((c) => ({ id: c.id, alt: [], name: c.name, no: numberer(c.name) }));
+    : ordered.map((c) => ({ id: c.id, alt: [], name: c.name, no: numberer(c.name, c) }));
 
   let author = unesc(pick(text, r.author));
   if (r.authorCut) author = author.split(r.authorCut)[0].trim();
