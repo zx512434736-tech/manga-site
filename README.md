@@ -60,13 +60,25 @@ cd manga
 npm run deploy
 ```
 
-部署后自检（需要已解锁的 cookie）：
+部署后自检：
+
+```bash
+npm run online    # 走本机代理查 /api/ping、/sw.js 逐字节比对、首页路由
+```
+
+`/sw.js` 与仓库里的 `src/sw.txt` 哈希一致，才算「线上跑的就是当前这份代码」。
+其它端点（需已解锁的 cookie）：
 
 ```
 GET /api/ping      → {"ok":true}
 GET /api/health    → 更新榜 Cron 心跳（feed.ageSec / stale）+ 各源健康度
 GET /robots.txt    → Disallow: /
 ```
+
+**本机访问不了 `*.workers.dev`**：DNS 被污染（解析到 `128.242.240.212` 这类非
+Cloudflare 地址），而且换真 IP 用 `--resolve` 也连不上——连接本身被断，不只是 DNS 错。
+`npm run online` 默认走 `http://127.0.0.1:7890`，换端口用 `ONLINE_PROXY=` 覆盖。
+根治办法是给 Worker 绑自定义域名，绑了之后 `ONLINE_BASE=https://你的域名 npm run online` 就不需要代理。
 
 **注意本机的一个坑**：wrangler 的授权凭证写在真实用户目录
 （`C:\Users\<你>\AppData\Roaming\xdg.config\.wrangler\`），而 CLI 会话有时用的是另一个

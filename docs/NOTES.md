@@ -119,6 +119,17 @@ W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、�
 ### 7. wrangler 在本机的两个坑
 
 - **`*.workers.dev` DNS 污染**：curl 直连不通，走系统代理才通。线上验证时注意区分「站挂了」和「DNS 挂了」。
+  - 实测（2026-12-07）：本机解析返回 `128.242.240.212` + `2a03:2880:...:face:b00c`，都是 Facebook 段。
+  - **`--resolve` 换真 IP 没用**：DoH（`doh.pub`）能查到真地址 `104.21.73.159` /
+    `172.67.163.217`，但 `curl --resolve` 仍 exit=7 —— 连接本身被断，不是纯 DNS 问题。
+    hosts 固定 IP 同理，别浪费时间。
+  - 能走通的是本机代理 `127.0.0.1:7890`（Clash 默认端口），走 HKG 节点。
+    `npm run online` 已把这条路固化成一条命令（`tools/online-check.mjs`）。
+  - `wrangler dev --remote` 也能起本地端口（隧道走 `api.cloudflare.com`，不需要解析
+    workers.dev），但它会重传一份代码、用 `.dev.vars` 的本地密钥，且实测 runtime 崩过一次
+    ——只适合调试边缘行为，不能当线上验收。
+  - 根治：给 Worker 绑自定义域名（`routes` + 已接入 Cloudflare 的 zone），
+    `workers_dev` 可以保留，污染就彻底无关了。
 - **凭证目录不一致**：授权写在真实用户目录，CLI 会话用的是另一个 `USERPROFILE` →
   `whoami` 说没登录。指定 `XDG_CONFIG_HOME` 即可。
 - 登录卡在 `localhost:8976` 回调（代理拦截）时用 `wrangler login --device`。
