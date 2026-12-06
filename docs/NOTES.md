@@ -281,3 +281,98 @@ W漫画（wmanhua.com）是 2026-12-06 接入的第二源（当天漫士多、�
 | 前端逻辑 | 从 `page.html` 里抽出函数，在 Node 里和旧实现做等价对比 | 页码、章号这类纯计算没错 |
 | 线上 | 401 页 + CSP 头 + `/api/ping` + KV 快照 | 线上是哪个版本、跑没跑起来 |
 | 认证 | `wrangler whoami`（必要时加 `XDG_CONFIG_HOME`） | 能不能部署 |
+---
+
+## 九、前端拆模块（2026-12-07）
+
+### 为什么
+
+`src/page.html` 一度 3164 行，HTML、CSS、2770 行 JS 全挤在一个文件里；改阅读器要
+通读整页才能在脑子里确认没碰坏书架，而且 JS 全包在一个 IIFE 里，漏一个函数引用
+只能等浏览器点开才 `ReferenceError`。这次只做结构，**不改任何行为、不加功能**。
+
+### 现在长什么样
+
+- **源码**：`src/web/*.js`（16 个 ES 模块）+ `src/web/index.template.html`（HTML + CSS + 一个
+  `/*__APP_JS__*/` 占位）。
+- **产物**：`src/page.html`。Worker 仍然 `import PAGE from './page.html'`，靠 wrangler 的
+  `[[rules]] type = "Text"` 打进去 —— 它不认识「构建」这一步，所以**产物必须提交**。
+- **构建**：`tools/build-page.mjs` 用 esbuild 把 `main.js` 打成单段 IIFE 内联回模板。
+  不拆成多个 `<script type=module>`：CSP 允许内联脚本、页面本来就是 no-store 整体下发，
+  单段 IIFE 最省事，也和 SW 缓存页面壳的既有行为一致。
+
+```
+npm ci          # 新增 devDependencies：esbuild / typescript
+npm run build   # 改完 src/web/ 必须跑；产物有变动才会写盘
+npm run dev     # = build + wrangler dev --local
+npm run deploy  # = build + check + test + wrangler deploy
+```
+
+`npm run check` 会重新调用 `buildPage()` 和磁盘上的 `src/page.html` 逐字比对，
+**改了源码忘构建会直接 FAIL**。
+
+### 模块地图（依赖方向自上而下，箭头表示 import）
+
+| 模块 | 职责 |
+|---|---|
+| `text.js` | 纯函数：`esc` / `imgUrl` / `firstChar` / `coverInner` / 话号解析 / `itemKey` / `shelfTitle` / `bookKey`。零依赖 |
+| `runtime.js` | 唯一的跨模块可变状态 `runtime.cleanup`（阅读器挂清理函数、路由取用） |
+| `store.js` | `LS` 键表、localStorage 读写、`shelfMemo` 快照、IndexedDB 图片尺寸、图片错误兜底、章节排序 |
+| `env.js` | `APP` 节点、源清单 `SOURCES`、`APP_EPOCH = '__PSIG__'` + 缓存作废、toast、筛选状态 |
+| `api.js` | `api` / `apiPost` / `getComic`、目录内存缓存、错误码翻译、`/api/sources` 健康度提示 |
+| `shelf.js` | 书架去重合并、收藏/取消、墓碑、老键迁移 |
+| `history.js` | 已读记录裁剪、标记已读 |
+| `sync.js` | 多设备同步（合并、推/拉、keepalive） |
+| `updates.js` | 角标、更新检查、话号差值 |
+| `share.js` | Canvas 书架分享图 |
+| `backup.js` | 导出 / 导入 JSON、备份弹层 |
+| `nav.js` | 页头、底部 Tab、导航绑定 |
+| `views.js` | 书架页、搜索页、更新榜、地址识别 |
+| `comic.js` | 目录页、章节格子、换源 |
+| `reader.js` | 取章节、预取、阅读器（640 行，最大的一块） |
+| `router.js` / `main.js` | 路由分发 / 启动（同步、迁移、SW 注册） |
+
+模块之间有环（如 `views ↔ backup ↔ sync`、`views ↔ comic`、`views ↔ nav`），
+ESM 的 live binding 能处理，因为**所有跨模块调用都发生在函数体内**，模块顶层只有
+声明和简单常量，不会在求值时用到还没初始化的绑定。esbuild 会把它们一起塞进同一个
+IIFE，环也就消失了。
+
+### 三个必须守住的不变量（构建脚本自己断言）
+
+1. `__PSIG__` 在生成物里**恰好一次**，且 `APP_EPOCH` 仍直接等于该占位符字符串 ——
+   服务端靠 `PAGE.split('__PSIG__').join(PARSER_SIG)` 注入解析指纹。
+2. 只有一个无属性的 `<script>` —— `tools/check.mjs` 抽出来跑 `node --check`。
+3. 打包结果是 IIFE，不依赖浏览器原生 ESM。
+
+esbuild 会把顶层 `const` 变 `var`、单引号变双引号，`test/chapters.test.mjs` 里那条
+断言因此改成按语义匹配（`(const|let|var) APP_EPOCH = ['"]__PSIG__['"]`），不是放宽要求。
+
+### 静态检查
+
+- `jsconfig.json`：`checkJs: false`，只有 `text.js` 顶部写了 `// @ts-check`（带完整 JSDoc）。
+  `npm run types` 零报错。其余模块是 DOM 密集代码，全量 checkJs 会产生 500+ 条
+  「隐式 any / DOM 属性」噪音，没有收益。
+- `tools/check-names.mjs`：单独用 `checkJs: true` 跑一遍 tsc，**只挑 TS2304
+  （Cannot find name）**，其它错误忽略。这是「拆完漏 import」最有效的自动兜底，
+  已用故意漏写的探针验证过会 exit 1。
+- `test/build.test.mjs`：锁住构建可复现 + 产物与源码一致 + 占位符唯一。
+- 端到端：本机 dev + 无头 Chrome CDP，实测书架 / 搜索 / 更新榜 / 目录 / 阅读页
+  五个路由，以及阅读设置、章节表、收藏、换源、备份、分享图弹层，**运行时异常 0**。
+
+### 踩坑
+
+- esbuild 打包 ESM→IIFE 时把顶层 `const` 降级成 `var`，字符串引号也会统一；
+  任何「按源码文本」匹配的测试都要改成语义匹配。
+- `let dimsMap` 这种会被重新赋值的导出，在源码里是 live binding，esbuild 合并到同一
+  作用域后仍然正确；但 `cleanup` 这种「A 模块赋值、B 模块读取」的裸 `let` 不适合
+  直接导出，改成 `runtime.cleanup` 对象属性更直白。
+- tree shaking 会丢掉没人 import 的 export（如 `COMIC_MEM_TTL`），不影响内部调用；
+  别依赖「导出即保留」。
+
+### 换行符（跨机器坑）
+
+仓库 `core.autocrlf=true`：模板在 Windows 检出是 CRLF，esbuild 输出却是 LF，
+直接拼接会产出「混合换行」的 `page.html`，换台机器检出后逐字比对必然误报。
+`build-page.mjs` 里统一 `normalize()` 成 LF 再拼接，产物恒为 LF；
+`check.mjs` 与 `test/build.test.mjs` 比对前也把磁盘内容归一化，这样
+Windows / Linux 检出都能通过。

@@ -3,9 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "node tools/build-page.mjs",
+    "dev": "npm run build && wrangler dev --local",
     "check": "node tools/check.mjs",
     "rules": "node tools/check-rules.mjs",
+    "types": "tsc -p jsconfig.json",
     "test": "node --test",
-    "deploy": "node tools/check.mjs && node --test && wrangler deploy"
+    "deploy": "npm run build && npm run check && npm run test && wrangler deploy"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
   }
 }

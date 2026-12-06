@@ -258,6 +258,7 @@ test('解析指纹：真实存在，且页面里的占位符唯一（服务端�
   assert.match(PARSER_SIG, /^p[0-9a-z]{5,8}$/, '指纹形状不对，缓存键会一直不变');
   const page = readFileSync(new URL('../src/page.html', import.meta.url), 'utf8');
   assert.equal(page.split('__PSIG__').length - 1, 1, '__PSIG__ 必须只出现一次，否则替换会漏');
-  // 页面里读到的常量必须就是占位符本身（被别处改写会让指纹永远对不上）
-  assert.match(page, /const APP_EPOCH = '__PSIG__';/);
+  // 页面里读到的常量必须就是占位符本身（被别处改写会让指纹永远对不上）。
+  // 页面现在是 esbuild 产物，const 会变成 var、单引号会变成双引号，所以按语义匹配。
+  assert.match(page, /\b(?:const|let|var)\s+APP_EPOCH\s*=\s*['"]__PSIG__['"]/);
 });
