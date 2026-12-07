@@ -222,6 +222,8 @@
     padding:16px 0;border-bottom:1px solid var(--line);font-size:13.5px}
   .setrow:last-child{border-bottom:0;padding-bottom:2px}
   .setrow .seg button{padding:5px 14px}
+  /* 设置项下面的一句说明：字号小一档、不抢行，但别小到看不见 */
+  .setnote{margin:-4px 0 12px;font-size:12px;line-height:1.6;color:var(--dim)}
   /* 宽屏时在图片两侧空白处浮动翻章按钮，眼睛不用往上跑 */
   .side{position:fixed;top:50%;width:44px;height:44px;border-radius:50%;z-index:19;
     display:none;align-items:center;justify-content:center;font-size:22px;line-height:1;
@@ -2433,18 +2435,58 @@
   // src/web/runtime.js
   var runtime = { cleanup: null };
 
-  // src/web/debug.js
-  var KEEP_EVENTS = 40;
-  var SLOW_SEC = 1.5;
-  var REDRAW_MS = 500;
+  // src/web/imgline.js
+  var KEY = "mk.imgline";
+  var PROXY = "proxy";
+  var DIRECT = "direct";
+  function imgLine() {
+    return load(KEY, PROXY) === DIRECT ? DIRECT : PROXY;
+  }
+  function setImgLine(v) {
+    save(KEY, v === DIRECT ? DIRECT : PROXY);
+  }
   function upstreamOf(src) {
-    if (!src) return "";
+    if (!src || typeof src !== "string") return "";
+    if (src.indexOf("/img?") !== 0 && src.indexOf("http") !== 0) return src;
     try {
-      return new URL(src, location.origin).searchParams.get("u") || "";
+      const u = new URL(src, location.origin);
+      if (u.origin !== location.origin || u.pathname !== "/img") return src;
+      return u.searchParams.get("u") || "";
     } catch {
       return "";
     }
   }
+  function canonical(src) {
+    return upstreamOf(src) || "";
+  }
+  function imgSrc(src) {
+    if (!src) return src;
+    return imgLine() === DIRECT ? upstreamOf(src) || src : src;
+  }
+  function initImgLine() {
+    let p;
+    try {
+      p = new URLSearchParams(location.search);
+    } catch {
+      return;
+    }
+    if (!p.has("direct")) return;
+    const v = p.get("direct");
+    const next = v === "0" || v === "off" || v === "proxy" ? PROXY : DIRECT;
+    setImgLine(next);
+    p.delete("direct");
+    const q = p.toString();
+    try {
+      history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash);
+    } catch {
+    }
+    toast(next === DIRECT ? "图片线路：直连图床（实验）" : "图片线路：站内代理");
+  }
+
+  // src/web/debug.js
+  var KEEP_EVENTS = 40;
+  var SLOW_SEC = 1.5;
+  var REDRAW_MS = 500;
   function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     const t0 = performance.now();
     const events = [];
@@ -2524,6 +2566,7 @@
       if (ms === void 0 || ms === null) return "-";
       return ms >= 1e3 ? (ms / 1e3).toFixed(1) + "s" : ms + "ms";
     }
+    const lineText = () => imgLine() === DIRECT ? "直连" : "代理";
     function verdict() {
       const ts = [];
       let inflight = 0;
@@ -2630,7 +2673,7 @@
       const cur = here() + 1;
       const net = netType || "未知";
       const parts = rows().map(rowHtml).join("");
-      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><span class="mkdbg-s">' + net + " · 提前 " + ahead + " 页 · " + cur + "/" + c.total + '</span><button class="mkdbg-x" title="关闭">✕</button></div><div class="mkdbg-sum">就绪 ' + c.ok + " · 请求中 " + c.wait + " · 失败 " + c.err + " · 未排队 " + (c.total - c.ok - c.wait - c.err) + '</div><div class="mkdbg-verdict">' + verdict() + '</div><div class="mkdbg-b">' + (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') + '<div class="mkdbg-evt">' + evtHtml() + '</div></div><div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button><button class="mkdbg-c" data-act="probe-cur">探测当前页</button><span class="mkdbg-msg"></span></div>';
+      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><span class="mkdbg-s">' + net + " · " + lineText() + " · 提前 " + ahead + " 页 · " + cur + "/" + c.total + '</span><button class="mkdbg-x" title="关闭">✕</button></div><div class="mkdbg-sum">就绪 ' + c.ok + " · 请求中 " + c.wait + " · 失败 " + c.err + " · 未排队 " + (c.total - c.ok - c.wait - c.err) + '</div><div class="mkdbg-verdict">' + verdict() + '</div><div class="mkdbg-b">' + (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') + '<div class="mkdbg-evt">' + evtHtml() + '</div></div><div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button><button class="mkdbg-c" data-act="probe-cur">探测当前页</button><span class="mkdbg-msg"></span></div>';
     }
     function evtHtml() {
       const list = events.slice(-12).reverse();
@@ -2691,6 +2734,7 @@
         page: cur + 1,
         total: wraps().length,
         net: netType || null,
+        line: imgLine(),
         ahead,
         viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
         images: imgs,
@@ -2781,7 +2825,7 @@
       (d.images || []).slice(0, imgCount).forEach((s) => {
         const im = new Image();
         im.decoding = "async";
-        im.src = s;
+        im.src = imgSrc(s);
         if (im.decode) im.decode().catch(() => {
         });
       });
@@ -2971,10 +3015,15 @@
       while (fetching < PREFETCH_MAX) {
         let i = -1;
         for (let k = wantStart - 1; k < wantEnd; k++) {
-          if (data.images[k] && !fetched.has(k)) {
-            i = k;
-            break;
+          if (!data.images[k] || fetched.has(k)) continue;
+          const w0 = pageWraps[k];
+          const im0 = w0 && w0.querySelector("img");
+          if (im0 && im0.complete && im0.naturalWidth > 0) {
+            fetched.add(k);
+            continue;
           }
+          i = k;
+          break;
         }
         if (i < 0) return;
         fetched.add(i);
@@ -2995,7 +3044,7 @@
           clearTimeout(tid);
           done();
         };
-        im.src = data.images[i];
+        im.src = imgSrc(data.images[i]);
         if (im.decode) im.decode().catch(() => {
         });
       }
@@ -3023,17 +3072,18 @@
       im.alt = String(i + 1);
       im.dataset.i = String(i);
       im.decoding = "async";
-      im.dataset.dsrc = src2;
+      im.dataset.psrc = src2;
+      im.dataset.dsrc = imgSrc(src2);
       if (i < EAGER) {
         im.loading = "eager";
         if (i === 0) im.fetchPriority = "high";
-        im.src = src2;
+        im.src = im.dataset.dsrc;
         dbg.note(i, "src", { via: "首屏" });
       } else {
         im.loading = "lazy";
         gated.push(im);
       }
-      const d = dims && dims.get(src2);
+      const d = dims && (dims.get(canonical(src2)) || dims.get(src2));
       if (d) im.style.aspectRatio = d[0] + " / " + d[1];
       im.addEventListener("load", () => {
         wrap.classList.add("on");
@@ -3042,12 +3092,19 @@
         queuePump();
         if (d) return;
         const v = [im.naturalWidth, im.naturalHeight];
-        if (dims) dims.set(src2, v);
-        if (dimsMap) dimsMap.set(src2, v);
-        idbPut(src2, v);
+        const ck = canonical(src2);
+        if (dims) dims.set(ck, v);
+        if (dimsMap) dimsMap.set(ck, v);
+        idbPut(ck, v);
         onLayoutChange();
       });
       im.addEventListener("error", () => {
+        if (!im.dataset.fb && im.dataset.psrc && im.getAttribute("src") !== im.dataset.psrc) {
+          im.dataset.fb = "1";
+          dbg.note(i, "src", { via: "直连失败，改走代理" });
+          im.src = im.dataset.psrc;
+          return;
+        }
         if (im.dataset.retry) {
           wrap.classList.add("err");
           dbg.note(i, "err");
@@ -3058,7 +3115,7 @@
         im.dataset.retry = "1";
         dbg.note(i, "err", { first: true });
         setTimeout(() => {
-          im.src = src2;
+          im.src = im.dataset.dsrc;
           dbg.note(i, "retry");
         }, 1200);
       });
@@ -3068,7 +3125,8 @@
         if (!wrap.classList.contains("err")) return;
         wrap.classList.remove("err");
         delete im.dataset.retry;
-        im.src = src2;
+        delete im.dataset.fb;
+        im.src = im.dataset.dsrc;
         dbg.note(i, "src", { via: "手动重试" });
       });
       frag.appendChild(wrap);
@@ -3101,6 +3159,28 @@
     const pageWraps = [...reader.querySelectorAll(".pwrap")];
     let pageTops = null;
     preloadAhead(1);
+    function switchLine(next) {
+      const toDirect = next === DIRECT;
+      setImgLine(next);
+      pageWraps.forEach((w, i) => {
+        const im = w.querySelector("img");
+        if (!im || !im.dataset.psrc) return;
+        const prev = im.getAttribute("src");
+        im.dataset.dsrc = imgSrc(im.dataset.psrc);
+        if (im.complete && im.naturalWidth > 0) return;
+        if (w.classList.contains("err") || im.dataset.retry) {
+          w.classList.remove("err");
+          delete im.dataset.retry;
+        }
+        delete im.dataset.fb;
+        if (!prev || prev === im.dataset.dsrc) return;
+        im.src = im.dataset.dsrc;
+        dbg.note(i, "src", { via: toDirect ? "切到直连" : "切回代理" });
+      });
+      fetched.clear();
+      queuePump();
+      toast(toDirect ? "图片线路：直连图床 · 新图直接问图床要" : "图片线路：站内代理 · 新图走边缘缓存");
+    }
     if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();
     function invalidateTops() {
       pageTops = null;
@@ -3179,7 +3259,7 @@
       if (!m) return;
       reader.querySelectorAll("img[data-dsrc]").forEach((im) => {
         if (im.style.aspectRatio) return;
-        const v = m.get(im.dataset.dsrc) || (im.complete && im.naturalWidth ? [im.naturalWidth, im.naturalHeight] : null);
+        const v = m.get(canonical(im.dataset.psrc || im.dataset.dsrc)) || m.get(im.dataset.dsrc) || (im.complete && im.naturalWidth ? [im.naturalWidth, im.naturalHeight] : null);
         if (v) im.style.aspectRatio = v[0] + " / " + v[1];
       });
       invalidateTops();
@@ -3417,6 +3497,13 @@
       m.innerHTML = `<div class="sheet">
         <button class="btn close">关闭</button>
         <h3>阅读设置</h3>
+        <div class="setrow"><span>图片线路</span>${seg(
+        "line",
+        imgLine(),
+        [[PROXY, "站内代理"], [DIRECT, "直连图床"]]
+      )}</div>
+        <div class="setnote">实验项。直连少一跳、直奔图床，但没有边缘缓存，速度看你和图床之间的线路；
+          哪张直连取不到会自动退回代理，不用手动切。</div>
         <div class="setrow"><span>图片宽度</span>${seg(
         "rw",
         rw,
@@ -3434,6 +3521,12 @@
         if (e.target === m) close();
       });
       m.querySelector(".close").onclick = close;
+      m.querySelectorAll('[data-seg="line"] button').forEach((b) => {
+        b.onclick = () => {
+          m.querySelectorAll('[data-seg="line"] button').forEach((x) => x.classList.toggle("on", x === b));
+          switchLine(b.dataset.k);
+        };
+      });
       m.querySelectorAll('[data-seg="rw"] button').forEach((b) => {
         b.onclick = () => {
           rw = b.dataset.k;
@@ -3592,6 +3685,7 @@
     navigator.serviceWorker.register("/sw.js").catch(() => {
     });
   }
+  initImgLine();
   route();
 })();</script>
 </body>

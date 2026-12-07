@@ -22,7 +22,7 @@ manga/                     ← 实际部署的 Worker 项目
   src/cache.js             目录 / 章节的响应缓存 + 过期后台刷新
   src/chstore.js           章节图片清单的 KV 留存（30 天）
   src/ua.js                请求源站用的 UA（index / rules 共用）
-  src/web/*.js             前端源码（17 个 ES 模块，模块地图见 docs/NOTES.md）
+  src/web/*.js             前端源码（按功能拆成多个 ES 模块，模块地图见 docs/NOTES.md）
   src/web/index.template.html  前端模板（HTML + CSS + __APP_JS__ 占位）
   src/page.html            前端构建产物（npm run build 生成，不要手改）
   src/sw.txt               Service Worker（壳缓存 + 接口 SWR）

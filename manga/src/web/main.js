@@ -8,6 +8,7 @@ import { migrateLocalKeys } from './shelf.js';
 import { syncNow, pushSync, SYNC_PULL_EVERY, SYNC_PUSH_EVERY } from './sync.js';
 import { READ_KEEP, pruneRead } from './history.js';
 import { route } from './router.js';
+import { initImgLine } from './imgline.js';
 
   window.addEventListener('hashchange', route);
 
@@ -39,5 +40,9 @@ import { route } from './router.js';
       (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+
+  /* 地址栏的 ?direct=1 / ?direct=0 是一次性开关：读进 localStorage 后就把参数摘掉。
+   * 必须排在 route() 前面——首屏可能直接落在阅读器里。 */
+  initImgLine();
 
   route();

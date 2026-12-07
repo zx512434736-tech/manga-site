@@ -12,19 +12,11 @@
  * 打开方式：地址带 ?dbg=1，或 Ctrl+Shift+D。手机上改一下 URL 也就打开了。
  */
 
+import { upstreamOf, imgLine, DIRECT } from './imgline.js';
+
 const KEEP_EVENTS = 40;
 const SLOW_SEC = 1.5;      // 超过这么久还没就绪就列进「卡住」
 const REDRAW_MS = 500;
-
-/** 从代理地址里取出上游真实地址（/img?u=<编码后的上游>） */
-export function upstreamOf(src) {
-  if (!src) return '';
-  try {
-    return new URL(src, location.origin).searchParams.get('u') || '';
-  } catch {
-    return '';
-  }
-}
 
 export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
   const t0 = performance.now();
@@ -125,6 +117,10 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     if (ms === undefined || ms === null) return '-';
     return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms';
   }
+
+  /** 走的哪条图片线路。A/B 时两份诊断最容易混淆的就是这个：数字看着差不多，
+   *  一份是 Worker 代理、一份是直连图床，结论会完全反过来。 */
+  const lineText = () => (imgLine() === DIRECT ? '直连' : '代理');
 
   /** 一句话结论。读者不该对着一堆数字自己推——说不出「慢在哪」就等于没测。 */
   function verdict() {
@@ -267,7 +263,8 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     const parts = rows().map(rowHtml).join('');
     panel.innerHTML =
       '<div class="mkdbg-h"><b>阅读器诊断</b>' +
-      '<span class="mkdbg-s">' + net + ' · 提前 ' + ahead + ' 页 · ' + cur + '/' + c.total + '</span>' +
+      '<span class="mkdbg-s">' + net + ' · ' + lineText() + ' · 提前 ' + ahead + ' 页 · ' +
+      cur + '/' + c.total + '</span>' +
       '<button class="mkdbg-x" title="关闭">✕</button></div>' +
       '<div class="mkdbg-sum">就绪 ' + c.ok + ' · 请求中 ' + c.wait + ' · 失败 ' + c.err +
       ' · 未排队 ' + (c.total - c.ok - c.wait - c.err) + '</div>' +
@@ -339,6 +336,7 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       page: cur + 1,
       total: wraps().length,
       net: netType || null,
+      line: imgLine(),
       ahead,
       viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
       images: imgs,

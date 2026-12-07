@@ -197,14 +197,27 @@ const SEC_HEADERS = {
   'referrer-policy': 'no-referrer',
 };
 
+/** 「图片直连」实验（阅读器里 ?direct=1 或设置面板切换）会让 <img src> 直接指到图床域名，
+ *  CSP 必须放行，否则图片全被拦成空白——在浏览器里看起来就像「图床挂了」。
+ *  白名单从 SOURCES.imgHosts 生成，不手写第二份：加源时漏同步这里，直连会静默失效。
+ *  裸域和 *.子域各写一条：CSP 的通配符不覆盖裸域本身。 */
+const IMG_CSP_HOSTS = [
+  ...new Set(
+    Object.values(SOURCES).flatMap((s) =>
+      (s.imgHosts || []).flatMap((h) => ['https://' + h, 'https://*.' + h])
+    )
+  ),
+].join(' ');
+
 /** 页面专用 CSP：整站没有外链资源，全部收在本源内。
  *  style/script 需要 unsafe-inline（页面是单文件内联写法，暂无构建步骤）；
  *  img-src 额外放 blob:——书架分享图是 canvas.toBlob 出来的，预览必须用 blob URL，
  *  不然会被拦成空白图（blob: 只能由本站脚本创建，不引入外部来源）。
+ *  另外放行各源图床（IMG_CSP_HOSTS），供「图片直连」实验用；默认线路仍走本站 /img。
  *  frame-ancestors/base-uri/form-action 收紧，防止被别站嵌框或改 base。 */
 const PAGE_CSP =
   "default-src 'self'; " +
-  "img-src 'self' data: blob:; " +
+  "img-src 'self' data: blob:" + (IMG_CSP_HOSTS ? ' ' + IMG_CSP_HOSTS : '') + "; " +
   "style-src 'self' 'unsafe-inline'; " +
   // Cloudflare 的 Web Analytics 由边缘自动注入一段 beacon 脚本，不放行就每次都在
   // 控制台留一条红色 CSP 报错——读者看到只会以为站坏了，属于纯噪音。

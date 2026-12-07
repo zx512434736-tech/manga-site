@@ -11,6 +11,7 @@ import { openSwitch } from './comic.js';
 import { markRead } from './history.js';
 import { runtime } from './runtime.js';
 import { createReaderDebug } from './debug.js';
+import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline.js';
 
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -42,7 +43,7 @@ import { createReaderDebug } from './debug.js';
       (d.images || []).slice(0, imgCount).forEach((s) => {
         const im = new Image();
         im.decoding = 'async';
-        im.src = s;
+        im.src = imgSrc(s);
         // 下完就顺手解码：不解码的话，滚到那一页时还要在主线程解一张 1200×1600，
         // 手机上会掉一帧到两帧（表现为「图出来了但卡一下」）。解码失败无所谓，忽略。
         if (im.decode) im.decode().catch(() => {});
@@ -294,7 +295,13 @@ import { createReaderDebug } from './debug.js';
       while (fetching < PREFETCH_MAX) {
         let i = -1;
         for (let k = wantStart - 1; k < wantEnd; k++) {
-          if (data.images[k] && !fetched.has(k)) { i = k; break; }
+          if (!data.images[k] || fetched.has(k)) continue;
+          // 已经正常显示出来的页别再拉一遍（切线路时队列会整体重新排，靠这句跳过已好的页）
+          const w0 = pageWraps[k];
+          const im0 = w0 && w0.querySelector('img');
+          if (im0 && im0.complete && im0.naturalWidth > 0) { fetched.add(k); continue; }
+          i = k;
+          break;
         }
         if (i < 0) return;
         fetched.add(i);
@@ -312,7 +319,7 @@ import { createReaderDebug } from './debug.js';
         };
         const tid = setTimeout(done, 20000); // 请求挂死时别把闸门焊住
         im.onload = im.onerror = () => { clearTimeout(tid); done(); };
-        im.src = data.images[i];
+        im.src = imgSrc(data.images[i]);
         if (im.decode) im.decode().catch(() => {});
       }
     }
@@ -343,6 +350,9 @@ import { createReaderDebug } from './debug.js';
      * 现在前 3 张直接取，其余交给 IntersectionObserver，提前 2.5 屏开始取。 */
     const EAGER = 3;
     const gated = [];
+    /* 图片线路（站内代理 / 直连图床，见 imgline.js）。
+     *   dsrc —— 当前线路下要填进 <img src> 的真实地址，IO 到点就发这个
+     *   psrc —— 服务端给的代理地址，始终留着：直连失败时用它兜底 */
     data.images.forEach((src, i) => {
       const wrap = document.createElement('div');
       wrap.className = 'pwrap';
@@ -350,17 +360,19 @@ import { createReaderDebug } from './debug.js';
       im.alt = String(i + 1);
       im.dataset.i = String(i);
       im.decoding = 'async';
-      im.dataset.dsrc = src;
+      im.dataset.psrc = src;
+      im.dataset.dsrc = imgSrc(src);
       if (i < EAGER) {
         im.loading = 'eager';
         if (i === 0) im.fetchPriority = 'high';
-        im.src = src;
+        im.src = im.dataset.dsrc;
         dbg.note(i, 'src', { via: '首屏' });
       } else {
         im.loading = 'lazy';   // 留给老浏览器兜底；真正生效的是下面的 observer
         gated.push(im);
       }
-      const d = dims && dims.get(src);
+      // 尺寸按原图地址存：换线路后 key 不变，比例还能复用，页面不会又跳一次
+      const d = dims && (dims.get(canonical(src)) || dims.get(src));
       if (d) im.style.aspectRatio = d[0] + ' / ' + d[1];
 
       im.addEventListener('load', () => {
@@ -370,12 +382,21 @@ import { createReaderDebug } from './debug.js';
         queuePump(); // 视口这张到位了，预取可以续上
         if (d) return; // 比例一开始就知道 → 盒子高度没变，位置表不用作废
         const v = [im.naturalWidth, im.naturalHeight];
-        if (dims) dims.set(src, v);
-        if (dimsMap) dimsMap.set(src, v);
-        idbPut(src, v);
+        const ck = canonical(src); // 两条线路共用一条尺寸记录
+        if (dims) dims.set(ck, v);
+        if (dimsMap) dimsMap.set(ck, v);
+        idbPut(ck, v);
         onLayoutChange(); // 这张图撑开了，下面所有页的位置都变了
       });
       im.addEventListener('error', () => {
+        /* 直连失败先退回站内代理再试一次：实验开关不该把阅读器拖黑。
+         * 只降级这一张，线路不动——一次网络抖动不该让整章永久切回代理。 */
+        if (!im.dataset.fb && im.dataset.psrc && im.getAttribute('src') !== im.dataset.psrc) {
+          im.dataset.fb = '1';
+          dbg.note(i, 'src', { via: '直连失败，改走代理' });
+          im.src = im.dataset.psrc;
+          return;
+        }
         if (im.dataset.retry) {
           wrap.classList.add('err');
           dbg.note(i, 'err');
@@ -385,7 +406,7 @@ import { createReaderDebug } from './debug.js';
         }
         im.dataset.retry = '1';
         dbg.note(i, 'err', { first: true });
-        setTimeout(() => { im.src = src; dbg.note(i, 'retry'); }, 1200);
+        setTimeout(() => { im.src = im.dataset.dsrc; dbg.note(i, 'retry'); }, 1200);
       });
       wrap.appendChild(im);
       // 缓存里已有的图可能在监听挂上之前就 complete 了，这里补一次，免得底色一直亮着
@@ -394,7 +415,8 @@ import { createReaderDebug } from './debug.js';
         if (!wrap.classList.contains('err')) return;
         wrap.classList.remove('err');
         delete im.dataset.retry;
-        im.src = src;
+        delete im.dataset.fb; // 手动重试：从当前线路重新走一遍（含直连→代理那次兜底）
+        im.src = im.dataset.dsrc;
         dbg.note(i, 'src', { via: '手动重试' });
       });
       frag.appendChild(wrap);
@@ -439,6 +461,34 @@ import { createReaderDebug } from './debug.js';
 
     // 第一发预取排在 pageWraps 之后：闸门要靠它量「视口忙不忙」
     preloadAhead(1);
+
+    /* ---- 切换图片线路：就地生效，不整页重载 -------------------------------
+     * 整页重载会丢掉滚动位置和已经解好的图。这里只动还没看到的那些页：
+     * 已显示出来的保持原样（重下等于白花流量），正在下 / 失败 / 还没开始的换新地址。
+     * 预取队列整体重排（fetched 清空）——pumpPrefetch 会跳过已就绪的页，不会空拉。 */
+    function switchLine(next) {
+      const toDirect = next === DIRECT;
+      setImgLine(next);
+      pageWraps.forEach((w, i) => {
+        const im = w.querySelector('img');
+        if (!im || !im.dataset.psrc) return;
+        const prev = im.getAttribute('src');
+        im.dataset.dsrc = imgSrc(im.dataset.psrc);
+        if (im.complete && im.naturalWidth > 0) return; // 已经看过的别动
+        if (w.classList.contains('err') || im.dataset.retry) {
+          w.classList.remove('err');
+          delete im.dataset.retry;
+        }
+        delete im.dataset.fb; // 线路换了，兜底记录作废，重新走一遍
+        if (!prev || prev === im.dataset.dsrc) return; // 还没开始取 → IO 到点会用新的 dsrc
+        im.src = im.dataset.dsrc;
+        dbg.note(i, 'src', { via: toDirect ? '切到直连' : '切回代理' });
+      });
+      fetched.clear();
+      queuePump();
+      toast(toDirect ? '图片线路：直连图床 · 新图直接问图床要'
+        : '图片线路：站内代理 · 新图走边缘缓存');
+    }
 
     // ?dbg=1 直接带着面板进来（必须放在 pageWraps 之后：面板要读它）
     if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();
@@ -519,7 +569,8 @@ import { createReaderDebug } from './debug.js';
       if (!m) return;
       reader.querySelectorAll('img[data-dsrc]').forEach((im) => {
         if (im.style.aspectRatio) return;
-        const v = m.get(im.dataset.dsrc) ||
+        const v = m.get(canonical(im.dataset.psrc || im.dataset.dsrc)) ||
+          m.get(im.dataset.dsrc) ||
           (im.complete && im.naturalWidth ? [im.naturalWidth, im.naturalHeight] : null);
         if (v) im.style.aspectRatio = v[0] + ' / ' + v[1];
       });
@@ -751,6 +802,10 @@ import { createReaderDebug } from './debug.js';
       m.innerHTML = `<div class="sheet">
         <button class="btn close">关闭</button>
         <h3>阅读设置</h3>
+        <div class="setrow"><span>图片线路</span>${seg('line', imgLine(),
+          [[PROXY, '站内代理'], [DIRECT, '直连图床']])}</div>
+        <div class="setnote">实验项。直连少一跳、直奔图床，但没有边缘缓存，速度看你和图床之间的线路；
+          哪张直连取不到会自动退回代理，不用手动切。</div>
         <div class="setrow"><span>图片宽度</span>${seg('rw', rw,
           [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']])}</div>
         <div class="setrow"><span>阅读背景</span>${seg('bg', rbg,
@@ -760,6 +815,12 @@ import { createReaderDebug } from './debug.js';
       const close = () => m.remove();
       m.addEventListener('click', (e) => { if (e.target === m) close(); });
       m.querySelector('.close').onclick = close;
+      m.querySelectorAll('[data-seg="line"] button').forEach((b) => {
+        b.onclick = () => {
+          m.querySelectorAll('[data-seg="line"] button').forEach((x) => x.classList.toggle('on', x === b));
+          switchLine(b.dataset.k);
+        };
+      });
       m.querySelectorAll('[data-seg="rw"] button').forEach((b) => {
         b.onclick = () => {
           rw = b.dataset.k; save('mk.rw', rw);
