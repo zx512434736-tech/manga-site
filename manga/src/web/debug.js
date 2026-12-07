@@ -1,0 +1,349 @@
+/* 阅读器诊断面板。
+ *
+ * 由来：读者滚到某页看到一块黑，能说的只有「它黑了」。到底是还没轮到、请求发出去
+ * 没回、图床 403、还是 Workers 那边 15s 超时——前端只知道 <img> 报了 error，
+ * 连状态码都拿不到。这个面板把能拿到的事实摊开，不用猜：
+ *
+ *   1. 每页状态（未排队 / 请求中 / 就绪 / 失败）与「已经等了多久」
+ *   2. 浏览器的 Resource Timing：真正下载用了多久、传了多少字节、是否命中缓存
+ *   3. 「探测」按钮：直接问 Worker 上游是什么答复（/api/imgprobe，只发 HEAD，不重下图）
+ *   4. 「复制诊断」：一段 JSON，贴给维护者就能定位
+ *
+ * 打开方式：地址带 ?dbg=1，或 Ctrl+Shift+D。手机上改一下 URL 也就打开了。
+ */
+
+const KEEP_EVENTS = 40;
+const SLOW_SEC = 1.5;      // 超过这么久还没就绪就列进「卡住」
+const REDRAW_MS = 500;
+
+/** 从代理地址里取出上游真实地址（/img?u=<编码后的上游>） */
+export function upstreamOf(src) {
+  if (!src) return '';
+  try {
+    return new URL(src, location.origin).searchParams.get('u') || '';
+  } catch {
+    return '';
+  }
+}
+
+export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
+  const t0 = performance.now();
+  const events = [];
+  const st = new Map();      // 页码索引 -> { firstSrcAt, tries, kind, errAt }
+  const probes = new Map();  // 页码索引 -> 探测结果
+  let panel = null;
+  let redrawTimer = 0;
+
+  const now = () => performance.now() - t0;
+  const slot = (i) => {
+    let s = st.get(i);
+    if (!s) st.set(i, (s = { firstSrcAt: 0, tries: 0, kind: '', errAt: 0 }));
+    return s;
+  };
+
+  /** 记一条事件。kind: src / retry / click / prefetch / ok / err */
+  function note(i, kind, extra) {
+    // 预取会一口气刷 7 条，把真正有用的（谁在什么时候才开始取）挤没了，不进事件流
+    if (kind !== 'prefetch') {
+      events.push({ at: Math.round(now()), i, kind, ...(extra || {}) });
+      if (events.length > KEEP_EVENTS) events.shift();
+    }
+    const s = slot(i);
+    if (kind === 'src' || kind === 'retry' || kind === 'click' || kind === 'prefetch') {
+      s.tries += 1;
+      s.kind = (extra && extra.via) || kind;
+      if (!s.firstSrcAt) s.firstSrcAt = performance.now();
+    } else if (kind === 'err') {
+      s.errAt = performance.now();
+    }
+    if (panel) queueRedraw();
+  }
+
+  /** 这一页从第一次开始取到现在过了多久（毫秒）；没开始取过返回 0 */
+  function waitMs(i) {
+    const s = st.get(i);
+    if (!s || !s.firstSrcAt) return 0;
+    return performance.now() - s.firstSrcAt;
+  }
+
+  function imgAt(i) {
+    const w = wraps()[i];
+    return w ? w.querySelector('img') : null;
+  }
+
+  /** 一页的判定 + 依据 */
+  function stateOf(i) {
+    const w = wraps()[i];
+    const im = imgAt(i);
+    if (!w || !im) return { code: 'none', text: '未建' };
+    if (im.complete && im.naturalWidth > 0) {
+      return { code: 'ok', text: '就绪', w: im.naturalWidth, h: im.naturalHeight };
+    }
+    if (w.classList.contains('err')) return { code: 'err', text: '失败' };
+    // 第一次失败后还有 1.2 秒的自动重试窗口：这段时间既不是「在下载」也不是「失败」，
+    // 单列一种，否则读者看到的是「请求中」，而实际已经 404 了
+    const s0 = st.get(i);
+    if (s0 && s0.errAt) return { code: 'retry', text: '失败，重试中' };
+    const src = im.getAttribute('src');
+    if (!src) {
+      // 没设 src：可能是留着等 IO，也可能是预取（不进 DOM）
+      return { code: 'idle', text: st.has(i) && st.get(i).tries ? '预取中' : '未排队' };
+    }
+    const ms = waitMs(i);
+    return { code: 'wait', text: '请求中', ms };
+  }
+
+  /** 浏览器自己记的这条资源：下载耗时 / 字节 / 是否命中本地缓存 */
+  function timingOf(src) {
+    if (!src || !performance.getEntriesByName) return null;
+    const list = performance.getEntriesByName(src);
+    const e = list[list.length - 1];
+    if (!e) return null;
+    return {
+      ms: Math.round(e.duration),
+      size: e.transferSize,
+      body: e.encodedBodySize,
+      // transferSize 为 0 但有 body → 走的内存/磁盘缓存，没走网络
+      cached: e.transferSize === 0 && e.encodedBodySize > 0,
+      status: e.responseStatus,
+    };
+  }
+
+  function kb(n) {
+    if (!n && n !== 0) return '-';
+    return n >= 1024 ? (n / 1024).toFixed(1) + 'K' : n + 'B';
+  }
+
+  /** 当前视口顶部那一页的索引（0 起）。拿不到就退回 0 */
+  function here() {
+    const ws = wraps();
+    const y = window.scrollY + 10;
+    for (let i = 0; i < ws.length; i++) {
+      const r = ws[i].getBoundingClientRect();
+      if (r.bottom + window.scrollY > y) return i;
+    }
+    return Math.max(0, ws.length - 1);
+  }
+
+  /* ---------------- 面板 ---------------- */
+
+  function rows() {
+    const cur = here();
+    const out = [];
+    for (let i = 0; i < wraps().length; i++) {
+      const s = stateOf(i);
+      const ms = s.ms || (s.code === 'ok' ? 0 : waitMs(i));
+      /* 只有三种进列表：失败、视口附近且慢、就是当前页本身。
+       * 「后台预取中」不进——那是正常状态，列出来只会把真正的问题挤下去。 */
+      const near = i >= cur - 1 && i <= cur + 3;
+      const bad = s.code === 'err' || s.code === 'retry' || (near && s.code === 'wait' && ms > SLOW_SEC * 1000);
+      if (!bad && i !== cur) continue;
+      if (out.length >= 12) break;
+      const rt = timingOf(imgAt(i) && imgAt(i).src);
+      out.push({ i, s, ms, rt, cur: i === cur });
+    }
+    return out;
+  }
+
+  function counts() {
+    let ok = 0, wait = 0, err = 0;
+    for (let i = 0; i < wraps().length; i++) {
+      const s = stateOf(i);
+      if (s.code === 'ok') ok++;
+      else if (s.code === 'err' || s.code === 'retry') err++; // 重试中也是失败，别在汇总里算成「在等」
+      else if (s.code === 'wait') wait++;
+    }
+    return { ok, wait, err, total: wraps().length };
+  }
+
+  function rowHtml(r) {
+    const { i, s, ms, rt, cur } = r;
+    const n = i + 1;
+    const sec = (ms / 1000).toFixed(1);
+    const waiting = s.code === 'wait' || s.code === 'idle';
+    let tail;
+    const httpTxt = rt && rt.status && rt.status !== 200 ? '（HTTP ' + rt.status + '）' : '';
+    if (s.code === 'err') {
+      tail = '两次都失败' + httpTxt + ' · 点这一页可以手动重试';
+    } else if (s.code === 'retry') {
+      tail = '取图失败' + httpTxt + ' · 1.2 秒后自动重试一次';
+    } else if (rt) {
+      tail = '下载 ' + rt.ms + 'ms · ' + kb(rt.size) + (rt.cached ? ' · 命中本地缓存' : '') +
+        (rt.status && rt.status !== 200 ? ' · HTTP ' + rt.status : '');
+    } else if (s.code === 'wait') {
+      tail = '还在下载，已等 ' + sec + 's';
+    } else if (s.code === 'idle' && st.has(i) && st.get(i).tries) {
+      // 后台预取用的是 new Image()，不进 DOM，所以 DOM 里这张还没 src——是正常的
+      tail = '后台预取中（还没轮到进 DOM）';
+    } else {
+      tail = '还没轮到';
+    }
+
+    const pr = probes.get(i);
+    const probeText = !pr
+      ? ''
+      : pr.error
+        ? '上游：' + pr.error + (pr.ms ? ' · ' + pr.ms + 'ms' : '')
+        : '上游 ' + pr.status + (pr.type ? ' ' + pr.type.split('/')[1].split(';')[0] : '') +
+          ' · ' + pr.ms + 'ms' + (pr.edge && pr.edge.cached ? ' · 边缘已缓存' : ' · 边缘未缓存') +
+          (pr.hotlink ? ' · 是防盗链占位图！' : '');
+    const btn = pr ? '' : '<button class="mkdbg-p" data-i="' + i + '">探测上游</button>';
+
+    return '<div class="mkdbg-r' + (cur ? ' cur' : '') + (s.code === 'err' ? ' bad' : '') + '">' +
+      '<div class="l1"><span class="n">#' + n + (cur ? ' ●' : '') + '</span>' +
+      '<span class="t">' + s.text + (waiting ? ' ' + sec + 's' : '') + '</span>' + btn + '</div>' +
+      '<div class="l2">' + (probeText ? probeText + ' · ' : '') + tail + '</div>' +
+      '</div>';
+  }
+
+  function render() {
+    // 诊断面板自己出错绝不能连累阅读器：出错就把异常写在面板里，正文照常读
+    try {
+      renderInner();
+    } catch (e) {
+      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><button class="mkdbg-x">✕</button></div>' +
+        '<div class="mkdbg-b"><div class="mkdbg-empty">面板自身出错：' +
+        String((e && e.message) || e) + '</div></div>';
+    }
+  }
+
+  function renderInner() {
+    const c = counts();
+    const cur = here() + 1;
+    const net = netType || '未知';
+    const parts = rows().map(rowHtml).join('');
+    panel.innerHTML =
+      '<div class="mkdbg-h"><b>阅读器诊断</b>' +
+      '<span class="mkdbg-s">' + net + ' · 提前 ' + ahead + ' 页 · ' + cur + '/' + c.total + '</span>' +
+      '<button class="mkdbg-x" title="关闭">✕</button></div>' +
+      '<div class="mkdbg-sum">就绪 ' + c.ok + ' · 请求中 ' + c.wait + ' · 失败 ' + c.err +
+      ' · 未排队 ' + (c.total - c.ok - c.wait - c.err) + '</div>' +
+      '<div class="mkdbg-b">' +
+      (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') +
+      '<div class="mkdbg-evt">' + evtHtml() + '</div>' +
+      '</div>' +
+      '<div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button>' +
+      '<button class="mkdbg-c" data-act="probe-cur">探测当前页</button>' +
+      '<span class="mkdbg-msg"></span></div>';
+  }
+
+  function evtHtml() {
+    const list = events.slice(-12).reverse();
+    if (!list.length) return '';
+    return list.map((e) =>
+      '<span class="at">' + (e.at / 1000).toFixed(1) + 's</span> #' + (e.i + 1) + ' ' + e.kind +
+      (e.via ? '(' + e.via + ')' : '')
+    ).join('<br>');
+  }
+
+  function queueRedraw() {
+    if (redrawTimer) return;
+    redrawTimer = setTimeout(() => { redrawTimer = 0; if (panel) render(); }, REDRAW_MS);
+  }
+
+  async function probe(i) {
+    const im0 = imgAt(i);
+    const src = (im0 && im0.src) || (im0 && im0.dataset.dsrc);
+    const up = upstreamOf(src);
+    if (!up) { probes.set(i, { error: '取不到上游地址' }); queueRedraw(); return; }
+    probes.set(i, { error: '探测中…' });
+    queueRedraw();
+    try {
+      const r = await fetch('/api/imgprobe?u=' + encodeURIComponent(up), { cache: 'no-store' });
+      const d = await r.json();
+      probes.set(i, r.ok ? d : { error: (d && d.error) || 'HTTP ' + r.status });
+    } catch (e) {
+      probes.set(i, { error: String((e && e.message) || e) });
+    }
+    queueRedraw();
+  }
+
+  /** 一段能直接贴进对话的 JSON */
+  function snapshot() {
+    const cur = here();
+    const imgs = [];
+    for (let i = 0; i < wraps().length; i++) {
+      const s = stateOf(i);
+      // 只带「有信息量」的：当前页附近 8 页 + 所有异常页
+      const near = i >= cur - 4 && i <= cur + 8;
+      if (!near && s.code === 'ok' && !st.has(i)) continue;
+      const src = imgAt(i) && imgAt(i).src;
+      imgs.push({
+        n: i + 1,
+        state: s.text,
+        waitedMs: Math.round(waitMs(i)),
+        tries: (st.get(i) || {}).tries || 0,
+        via: (st.get(i) || {}).kind || null,
+        timing: timingOf(src),
+        probe: probes.get(i) || null,
+        upstream: upstreamOf(src || (imgAt(i) && imgAt(i).dataset.dsrc)),
+      });
+    }
+    return {
+      at: new Date().toISOString(),
+      chapter: chapter || location.hash,
+      page: cur + 1,
+      total: wraps().length,
+      net: netType || null,
+      ahead,
+      viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+      images: imgs,
+      events: events.slice(-30),
+    };
+  }
+
+  async function copy() {
+    const text = JSON.stringify(snapshot(), null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      flash('已复制到剪贴板');
+    } catch {
+      // 非安全上下文/被拒：退回到选中文本，用户自己复制
+      flash('复制被拒，诊断已打印到控制台');
+      console.log(text);
+    }
+  }
+
+  function flash(msg) {
+    const el = panel && panel.querySelector('.mkdbg-msg');
+    if (!el) return;
+    el.textContent = msg;
+    setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 2500);
+  }
+
+  function open() {
+    if (panel) return;
+    panel = document.createElement('div');
+    panel.className = 'mkdbg';
+    panel.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t.classList.contains('mkdbg-x')) { close(); return; }
+      if (t.classList.contains('mkdbg-p')) { probe(Number(t.dataset.i)); return; }
+      if (t.classList.contains('mkdbg-c')) {
+        if (t.dataset.act === 'probe-cur') probe(here());
+        else copy();
+      }
+    });
+    document.body.appendChild(panel);
+    render();
+  }
+
+  function close() {
+    if (redrawTimer) { clearTimeout(redrawTimer); redrawTimer = 0; }
+    if (panel) { panel.remove(); panel = null; }
+  }
+
+  function toggle() {
+    if (panel) close(); else open();
+  }
+
+  // Ctrl+Shift+D 随时切换（手机上用 ?dbg=1）
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  return { note, waitMs, stateOf, open, close, toggle, isOpen: () => !!panel, snapshot };
+}

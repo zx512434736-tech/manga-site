@@ -265,6 +265,38 @@
   body.rbg-paper .rload{background:rgba(255,255,255,.9);border-color:rgba(0,0,0,.12);color:#5b5346}
   /* 菜单露出来时控制条在底部，提示条得让开 */
   body:not(.ui-hidden) .rload{bottom:100px}
+  /* ---- 阅读器诊断面板（?dbg=1 或 Ctrl+Shift+D） ----
+   * 读者报「这页是黑的」时，这里能直接看到：还没排队 / 正在下载（已等几秒）/
+   * 失败了 / 上游回什么状态。不再是猜。 */
+  .mkdbg{position:fixed;left:8px;right:8px;bottom:8px;z-index:70;max-height:62vh;display:flex;
+    flex-direction:column;background:rgba(8,11,18,.96);border:1px solid rgba(255,255,255,.14);
+    border-radius:12px;color:#c8d0dd;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    box-shadow:0 12px 36px rgba(0,0,0,.55);overflow:hidden}
+  @media(min-width:720px){.mkdbg{left:auto;width:480px}}
+  .mkdbg-h{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.1)}
+  .mkdbg-h b{font-size:12px;font-weight:600;color:#e6ebf5}
+  .mkdbg-s{margin-left:auto;color:#8892a6;font-size:11px}
+  .mkdbg-x{background:none;border:0;color:#8892a6;font-size:14px;cursor:pointer;padding:0 2px}
+  .mkdbg-sum{padding:6px 10px;color:#8892a6;border-bottom:1px solid rgba(255,255,255,.06)}
+  .mkdbg-b{overflow:auto;padding:4px 10px 8px}
+  .mkdbg-r{padding:5px 4px;border-bottom:1px dashed rgba(255,255,255,.06);font-size:11.5px}
+  .mkdbg-r.cur{background:rgba(255,255,255,.04);border-radius:5px}
+  .mkdbg-r.bad .l1 .t{color:#ff7a90}
+  .mkdbg-r .l1{display:flex;align-items:center;gap:8px}
+  .mkdbg-r .l1 .n{color:#8b95a8;min-width:46px}
+  .mkdbg-r .l1 .t{color:#e6ebf5}
+  .mkdbg-r .l1 .mkdbg-p{margin-left:auto}
+  .mkdbg-r .l2{color:#8b95a8;font-size:10.5px;margin-top:3px;padding-left:46px;line-height:1.5;word-break:break-word}
+  .mkdbg-p{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);
+    color:#c8d0dd;border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer;font-family:inherit}
+  .mkdbg-evt{margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1);
+    color:#6f7a8d;font-size:10px;line-height:1.7}
+  .mkdbg-evt .at{color:#4d5666}
+  .mkdbg-f{display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid rgba(255,255,255,.1)}
+  .mkdbg-c{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);color:#dfe5ef;
+    border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit}
+  .mkdbg-msg{color:#7fd7a3;font-size:11px}
+  .mkdbg-empty{color:#6f7a8d;padding:8px 0;font-size:11px}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
@@ -2399,6 +2431,291 @@
   // src/web/runtime.js
   var runtime = { cleanup: null };
 
+  // src/web/debug.js
+  var KEEP_EVENTS = 40;
+  var SLOW_SEC = 1.5;
+  var REDRAW_MS = 500;
+  function upstreamOf(src) {
+    if (!src) return "";
+    try {
+      return new URL(src, location.origin).searchParams.get("u") || "";
+    } catch {
+      return "";
+    }
+  }
+  function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
+    const t0 = performance.now();
+    const events = [];
+    const st = /* @__PURE__ */ new Map();
+    const probes = /* @__PURE__ */ new Map();
+    let panel = null;
+    let redrawTimer = 0;
+    const now = () => performance.now() - t0;
+    const slot = (i) => {
+      let s = st.get(i);
+      if (!s) st.set(i, s = { firstSrcAt: 0, tries: 0, kind: "", errAt: 0 });
+      return s;
+    };
+    function note(i, kind, extra) {
+      if (kind !== "prefetch") {
+        events.push({ at: Math.round(now()), i, kind, ...extra || {} });
+        if (events.length > KEEP_EVENTS) events.shift();
+      }
+      const s = slot(i);
+      if (kind === "src" || kind === "retry" || kind === "click" || kind === "prefetch") {
+        s.tries += 1;
+        s.kind = extra && extra.via || kind;
+        if (!s.firstSrcAt) s.firstSrcAt = performance.now();
+      } else if (kind === "err") {
+        s.errAt = performance.now();
+      }
+      if (panel) queueRedraw();
+    }
+    function waitMs(i) {
+      const s = st.get(i);
+      if (!s || !s.firstSrcAt) return 0;
+      return performance.now() - s.firstSrcAt;
+    }
+    function imgAt(i) {
+      const w = wraps()[i];
+      return w ? w.querySelector("img") : null;
+    }
+    function stateOf(i) {
+      const w = wraps()[i];
+      const im = imgAt(i);
+      if (!w || !im) return { code: "none", text: "未建" };
+      if (im.complete && im.naturalWidth > 0) {
+        return { code: "ok", text: "就绪", w: im.naturalWidth, h: im.naturalHeight };
+      }
+      if (w.classList.contains("err")) return { code: "err", text: "失败" };
+      const s0 = st.get(i);
+      if (s0 && s0.errAt) return { code: "retry", text: "失败，重试中" };
+      const src = im.getAttribute("src");
+      if (!src) {
+        return { code: "idle", text: st.has(i) && st.get(i).tries ? "预取中" : "未排队" };
+      }
+      const ms = waitMs(i);
+      return { code: "wait", text: "请求中", ms };
+    }
+    function timingOf(src) {
+      if (!src || !performance.getEntriesByName) return null;
+      const list = performance.getEntriesByName(src);
+      const e = list[list.length - 1];
+      if (!e) return null;
+      return {
+        ms: Math.round(e.duration),
+        size: e.transferSize,
+        body: e.encodedBodySize,
+        // transferSize 为 0 但有 body → 走的内存/磁盘缓存，没走网络
+        cached: e.transferSize === 0 && e.encodedBodySize > 0,
+        status: e.responseStatus
+      };
+    }
+    function kb(n) {
+      if (!n && n !== 0) return "-";
+      return n >= 1024 ? (n / 1024).toFixed(1) + "K" : n + "B";
+    }
+    function here() {
+      const ws = wraps();
+      const y = window.scrollY + 10;
+      for (let i = 0; i < ws.length; i++) {
+        const r = ws[i].getBoundingClientRect();
+        if (r.bottom + window.scrollY > y) return i;
+      }
+      return Math.max(0, ws.length - 1);
+    }
+    function rows() {
+      const cur = here();
+      const out = [];
+      for (let i = 0; i < wraps().length; i++) {
+        const s = stateOf(i);
+        const ms = s.ms || (s.code === "ok" ? 0 : waitMs(i));
+        const near = i >= cur - 1 && i <= cur + 3;
+        const bad = s.code === "err" || s.code === "retry" || near && s.code === "wait" && ms > SLOW_SEC * 1e3;
+        if (!bad && i !== cur) continue;
+        if (out.length >= 12) break;
+        const rt = timingOf(imgAt(i) && imgAt(i).src);
+        out.push({ i, s, ms, rt, cur: i === cur });
+      }
+      return out;
+    }
+    function counts() {
+      let ok = 0, wait = 0, err = 0;
+      for (let i = 0; i < wraps().length; i++) {
+        const s = stateOf(i);
+        if (s.code === "ok") ok++;
+        else if (s.code === "err" || s.code === "retry") err++;
+        else if (s.code === "wait") wait++;
+      }
+      return { ok, wait, err, total: wraps().length };
+    }
+    function rowHtml(r) {
+      const { i, s, ms, rt, cur } = r;
+      const n = i + 1;
+      const sec = (ms / 1e3).toFixed(1);
+      const waiting = s.code === "wait" || s.code === "idle";
+      let tail;
+      const httpTxt = rt && rt.status && rt.status !== 200 ? "（HTTP " + rt.status + "）" : "";
+      if (s.code === "err") {
+        tail = "两次都失败" + httpTxt + " · 点这一页可以手动重试";
+      } else if (s.code === "retry") {
+        tail = "取图失败" + httpTxt + " · 1.2 秒后自动重试一次";
+      } else if (rt) {
+        tail = "下载 " + rt.ms + "ms · " + kb(rt.size) + (rt.cached ? " · 命中本地缓存" : "") + (rt.status && rt.status !== 200 ? " · HTTP " + rt.status : "");
+      } else if (s.code === "wait") {
+        tail = "还在下载，已等 " + sec + "s";
+      } else if (s.code === "idle" && st.has(i) && st.get(i).tries) {
+        tail = "后台预取中（还没轮到进 DOM）";
+      } else {
+        tail = "还没轮到";
+      }
+      const pr = probes.get(i);
+      const probeText = !pr ? "" : pr.error ? "上游：" + pr.error + (pr.ms ? " · " + pr.ms + "ms" : "") : "上游 " + pr.status + (pr.type ? " " + pr.type.split("/")[1].split(";")[0] : "") + " · " + pr.ms + "ms" + (pr.edge && pr.edge.cached ? " · 边缘已缓存" : " · 边缘未缓存") + (pr.hotlink ? " · 是防盗链占位图！" : "");
+      const btn = pr ? "" : '<button class="mkdbg-p" data-i="' + i + '">探测上游</button>';
+      return '<div class="mkdbg-r' + (cur ? " cur" : "") + (s.code === "err" ? " bad" : "") + '"><div class="l1"><span class="n">#' + n + (cur ? " ●" : "") + '</span><span class="t">' + s.text + (waiting ? " " + sec + "s" : "") + "</span>" + btn + '</div><div class="l2">' + (probeText ? probeText + " · " : "") + tail + "</div></div>";
+    }
+    function render() {
+      try {
+        renderInner();
+      } catch (e) {
+        panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><button class="mkdbg-x">✕</button></div><div class="mkdbg-b"><div class="mkdbg-empty">面板自身出错：' + String(e && e.message || e) + "</div></div>";
+      }
+    }
+    function renderInner() {
+      const c = counts();
+      const cur = here() + 1;
+      const net = netType || "未知";
+      const parts = rows().map(rowHtml).join("");
+      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><span class="mkdbg-s">' + net + " · 提前 " + ahead + " 页 · " + cur + "/" + c.total + '</span><button class="mkdbg-x" title="关闭">✕</button></div><div class="mkdbg-sum">就绪 ' + c.ok + " · 请求中 " + c.wait + " · 失败 " + c.err + " · 未排队 " + (c.total - c.ok - c.wait - c.err) + '</div><div class="mkdbg-b">' + (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') + '<div class="mkdbg-evt">' + evtHtml() + '</div></div><div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button><button class="mkdbg-c" data-act="probe-cur">探测当前页</button><span class="mkdbg-msg"></span></div>';
+    }
+    function evtHtml() {
+      const list = events.slice(-12).reverse();
+      if (!list.length) return "";
+      return list.map(
+        (e) => '<span class="at">' + (e.at / 1e3).toFixed(1) + "s</span> #" + (e.i + 1) + " " + e.kind + (e.via ? "(" + e.via + ")" : "")
+      ).join("<br>");
+    }
+    function queueRedraw() {
+      if (redrawTimer) return;
+      redrawTimer = setTimeout(() => {
+        redrawTimer = 0;
+        if (panel) render();
+      }, REDRAW_MS);
+    }
+    async function probe(i) {
+      const im0 = imgAt(i);
+      const src = im0 && im0.src || im0 && im0.dataset.dsrc;
+      const up = upstreamOf(src);
+      if (!up) {
+        probes.set(i, { error: "取不到上游地址" });
+        queueRedraw();
+        return;
+      }
+      probes.set(i, { error: "探测中…" });
+      queueRedraw();
+      try {
+        const r = await fetch("/api/imgprobe?u=" + encodeURIComponent(up), { cache: "no-store" });
+        const d = await r.json();
+        probes.set(i, r.ok ? d : { error: d && d.error || "HTTP " + r.status });
+      } catch (e) {
+        probes.set(i, { error: String(e && e.message || e) });
+      }
+      queueRedraw();
+    }
+    function snapshot() {
+      const cur = here();
+      const imgs = [];
+      for (let i = 0; i < wraps().length; i++) {
+        const s = stateOf(i);
+        const near = i >= cur - 4 && i <= cur + 8;
+        if (!near && s.code === "ok" && !st.has(i)) continue;
+        const src = imgAt(i) && imgAt(i).src;
+        imgs.push({
+          n: i + 1,
+          state: s.text,
+          waitedMs: Math.round(waitMs(i)),
+          tries: (st.get(i) || {}).tries || 0,
+          via: (st.get(i) || {}).kind || null,
+          timing: timingOf(src),
+          probe: probes.get(i) || null,
+          upstream: upstreamOf(src || imgAt(i) && imgAt(i).dataset.dsrc)
+        });
+      }
+      return {
+        at: (/* @__PURE__ */ new Date()).toISOString(),
+        chapter: chapter || location.hash,
+        page: cur + 1,
+        total: wraps().length,
+        net: netType || null,
+        ahead,
+        viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+        images: imgs,
+        events: events.slice(-30)
+      };
+    }
+    async function copy() {
+      const text = JSON.stringify(snapshot(), null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        flash("已复制到剪贴板");
+      } catch {
+        flash("复制被拒，诊断已打印到控制台");
+        console.log(text);
+      }
+    }
+    function flash(msg) {
+      const el = panel && panel.querySelector(".mkdbg-msg");
+      if (!el) return;
+      el.textContent = msg;
+      setTimeout(() => {
+        if (el.textContent === msg) el.textContent = "";
+      }, 2500);
+    }
+    function open() {
+      if (panel) return;
+      panel = document.createElement("div");
+      panel.className = "mkdbg";
+      panel.addEventListener("click", (e) => {
+        const t = e.target;
+        if (t.classList.contains("mkdbg-x")) {
+          close();
+          return;
+        }
+        if (t.classList.contains("mkdbg-p")) {
+          probe(Number(t.dataset.i));
+          return;
+        }
+        if (t.classList.contains("mkdbg-c")) {
+          if (t.dataset.act === "probe-cur") probe(here());
+          else copy();
+        }
+      });
+      document.body.appendChild(panel);
+      render();
+    }
+    function close() {
+      if (redrawTimer) {
+        clearTimeout(redrawTimer);
+        redrawTimer = 0;
+      }
+      if (panel) {
+        panel.remove();
+        panel = null;
+      }
+    }
+    function toggle() {
+      if (panel) close();
+      else open();
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.shiftKey && (e.key === "D" || e.key === "d")) {
+        e.preventDefault();
+        toggle();
+      }
+    });
+    return { note, waitMs, stateOf, open, close, toggle, isOpen: () => !!panel, snapshot };
+  }
+
   // src/web/reader.js
   var chapterCache = /* @__PURE__ */ new Map();
   var prefetchPending = /* @__PURE__ */ new Map();
@@ -2576,6 +2893,13 @@
     let nextImgsPrefetched = false;
     const netType = navigator.connection && navigator.connection.effectiveType || "";
     const AHEAD = /2g$/.test(netType) ? 3 : /3g$/.test(netType) ? 5 : 7;
+    const dbg = createReaderDebug({
+      images: data.images,
+      wraps: () => pageWraps,
+      netType,
+      ahead: AHEAD,
+      chapter: `${src}/${comicId}/${chapterId}`
+    });
     const preloadedImgs = /* @__PURE__ */ new Set();
     const preloadAhead = (n) => {
       const end = Math.min(data.images.length, n + AHEAD);
@@ -2583,6 +2907,7 @@
         const u = data.images[i];
         if (!u || preloadedImgs.has(u)) continue;
         preloadedImgs.add(u);
+        dbg.note(i, "prefetch", { via: "预取" });
         const im = new Image();
         im.decoding = "async";
         im.fetchPriority = "low";
@@ -2600,12 +2925,14 @@
       wrap.className = "pwrap";
       const im = document.createElement("img");
       im.alt = String(i + 1);
+      im.dataset.i = String(i);
       im.decoding = "async";
       im.dataset.dsrc = src2;
       if (i < EAGER) {
         im.loading = "eager";
         if (i === 0) im.fetchPriority = "high";
         im.src = src2;
+        dbg.note(i, "src", { via: "首屏" });
       } else {
         im.loading = "lazy";
         gated.push(im);
@@ -2614,6 +2941,7 @@
       if (d) im.style.aspectRatio = d[0] + " / " + d[1];
       im.addEventListener("load", () => {
         wrap.classList.add("on");
+        dbg.note(i, "ok", { w: im.naturalWidth, h: im.naturalHeight });
         queueLoadHint();
         if (d) return;
         const v = [im.naturalWidth, im.naturalHeight];
@@ -2625,12 +2953,15 @@
       im.addEventListener("error", () => {
         if (im.dataset.retry) {
           wrap.classList.add("err");
+          dbg.note(i, "err");
           queueLoadHint();
           return;
         }
         im.dataset.retry = "1";
+        dbg.note(i, "err", { first: true });
         setTimeout(() => {
           im.src = src2;
+          dbg.note(i, "retry");
         }, 1200);
       });
       wrap.appendChild(im);
@@ -2640,6 +2971,7 @@
         wrap.classList.remove("err");
         delete im.dataset.retry;
         im.src = src2;
+        dbg.note(i, "src", { via: "手动重试" });
       });
       frag.appendChild(wrap);
     });
@@ -2657,6 +2989,7 @@
               im.loading = "eager";
               im.fetchPriority = "high";
               im.src = im.dataset.dsrc;
+              dbg.note(Number(im.dataset.i), "src", { via: "进入视口前" });
             }
           }
         }, { rootMargin: ahead });
@@ -2670,6 +3003,7 @@
     preloadAhead(1);
     const pageWraps = [...reader.querySelectorAll(".pwrap")];
     let pageTops = null;
+    if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();
     function invalidateTops() {
       pageTops = null;
     }
@@ -2696,6 +3030,7 @@
     const rload = document.getElementById("rload");
     const rloadTxt = rload && rload.querySelector("span");
     let hintQueued = false;
+    let hintTimer = 0;
     function queueLoadHint() {
       if (hintQueued) return;
       hintQueued = true;
@@ -2706,6 +3041,13 @@
     }
     function updateLoadHint() {
       if (!rload) return;
+      if (!rload.isConnected) {
+        if (hintTimer) {
+          clearTimeout(hintTimer);
+          hintTimer = 0;
+        }
+        return;
+      }
       const [n, total] = pageInfo();
       const ready = (w) => {
         const im = w && w.querySelector("img");
@@ -2719,7 +3061,18 @@
         const r = b.getBoundingClientRect();
         if (r.top < window.innerHeight && r.bottom > 0 && !ready(b) && !b.classList.contains("err")) busy = n + 1;
       }
-      if (busy) rloadTxt.textContent = "载入中 " + busy + "/" + total;
+      if (busy) {
+        const ms = dbg.waitMs(busy - 1);
+        const sec = ms > 1200 ? " · " + (ms / 1e3).toFixed(1) + "s" : "";
+        rloadTxt.textContent = "载入中 " + busy + "/" + total + sec;
+        if (!hintTimer) hintTimer = setTimeout(() => {
+          hintTimer = 0;
+          updateLoadHint();
+        }, 500);
+      } else if (hintTimer) {
+        clearTimeout(hintTimer);
+        hintTimer = 0;
+      }
       rload.hidden = !busy;
     }
     queueLoadHint();

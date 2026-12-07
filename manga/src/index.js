@@ -206,8 +206,10 @@ const PAGE_CSP =
   "default-src 'self'; " +
   "img-src 'self' data: blob:; " +
   "style-src 'self' 'unsafe-inline'; " +
-  "script-src 'self' 'unsafe-inline'; " +
-  "connect-src 'self'; " +
+  // Cloudflare 的 Web Analytics 由边缘自动注入一段 beacon 脚本，不放行就每次都在
+  // 控制台留一条红色 CSP 报错——读者看到只会以为站坏了，属于纯噪音。
+  "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; " +
+  "connect-src 'self' https://cloudflareinsights.com; " +
   "manifest-src 'self'; " +
   "frame-ancestors 'none'; " +
   "base-uri 'none'; " +
@@ -728,6 +730,53 @@ function imgHeaders(target, env, withRef = true) {
   const ref = withRef ? refererFor(target, env) : '';
   if (ref) headers.referer = ref;
   return headers;
+}
+
+/* 图片探测：只问上游「现在什么情况」，不下载整图。
+ * 边缘缓存命中就直接说命中——命中还黑，那是前端的事了，跟图床无关。 */
+async function probeImage(url, env) {
+  const raw = url.searchParams.get('u');
+  if (!raw) return json({ error: 'missing_u' }, 400);
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return json({ error: 'bad_url' }, 400);
+  }
+  if (!/^https?:$/.test(target.protocol) || !hostAllowed(target, env)) {
+    return json({ error: 'host_not_allowed', host: target.hostname }, 403);
+  }
+
+  const keyUrl = new URL(target.toString());
+  keyUrl.searchParams.set('_cv', IMG_CACHE_VER);
+  const hit = await caches.default.match(new Request(keyUrl.toString()));
+  const edge = hit
+    ? { cached: true, bytes: Number(hit.headers.get('content-length')) || null }
+    : { cached: false };
+
+  const t0 = Date.now();
+  const out = { target: target.toString(), edge, via: 'HEAD', status: 0, type: '', ms: 0 };
+  try {
+    let res = await fetchT(target.toString(), { method: 'HEAD', headers: imgHeaders(target, env) }, 8000);
+    // 有些图床不认 HEAD（405/501），退一步只取第一个字节，靠 Range 拿响应头
+    if (res.status === 405 || res.status === 501) {
+      out.via = 'range';
+      res = await fetchT(
+        target.toString(),
+        { headers: { ...imgHeaders(target, env), range: 'bytes=0-0' } },
+        8000
+      );
+    }
+    out.status = res.status;
+    out.type = res.headers.get('content-type') || '';
+    out.ms = Date.now() - t0;
+    out.final = res.url && res.url !== target.toString() ? res.url : undefined;
+    out.hotlink = out.final ? /\/link\/link\.webp$/i.test(new URL(out.final).pathname) : false;
+  } catch (e) {
+    out.ms = Date.now() - t0;
+    out.error = e.timeout ? '超时（8 秒内上游没回响应头）' : String((e && e.message) || e);
+  }
+  return json(out);
 }
 
 async function proxyImage(url, request, env, ctx) {
@@ -1590,6 +1639,14 @@ export default {
        * 全站封面直接变占位图。 */
       if (url.pathname === '/img') {
         return await proxyImage(url, request, env, ctx);
+      }
+
+      /* ---------- 图片探测（诊断用，只有阅读器面板会调） ----------
+       * 前端只知道 <img> 报了 error，看不到状态码：失败到底是图床 403、防盗链占位、
+       * 还是 Worker 这侧 15s 超时，以前只能猜。这个端点只问上游「这张图现在什么情况」，
+       * 用 HEAD 拿响应头，不下载整图。 */
+      if (url.pathname === '/api/imgprobe') {
+        return await probeImage(url, env);
       }
 
       const src = pickSource(url);

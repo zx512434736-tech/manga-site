@@ -265,6 +265,38 @@
   body.rbg-paper .rload{background:rgba(255,255,255,.9);border-color:rgba(0,0,0,.12);color:#5b5346}
   /* 菜单露出来时控制条在底部，提示条得让开 */
   body:not(.ui-hidden) .rload{bottom:100px}
+  /* ---- 阅读器诊断面板（?dbg=1 或 Ctrl+Shift+D） ----
+   * 读者报「这页是黑的」时，这里能直接看到：还没排队 / 正在下载（已等几秒）/
+   * 失败了 / 上游回什么状态。不再是猜。 */
+  .mkdbg{position:fixed;left:8px;right:8px;bottom:8px;z-index:70;max-height:62vh;display:flex;
+    flex-direction:column;background:rgba(8,11,18,.96);border:1px solid rgba(255,255,255,.14);
+    border-radius:12px;color:#c8d0dd;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    box-shadow:0 12px 36px rgba(0,0,0,.55);overflow:hidden}
+  @media(min-width:720px){.mkdbg{left:auto;width:480px}}
+  .mkdbg-h{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.1)}
+  .mkdbg-h b{font-size:12px;font-weight:600;color:#e6ebf5}
+  .mkdbg-s{margin-left:auto;color:#8892a6;font-size:11px}
+  .mkdbg-x{background:none;border:0;color:#8892a6;font-size:14px;cursor:pointer;padding:0 2px}
+  .mkdbg-sum{padding:6px 10px;color:#8892a6;border-bottom:1px solid rgba(255,255,255,.06)}
+  .mkdbg-b{overflow:auto;padding:4px 10px 8px}
+  .mkdbg-r{padding:5px 4px;border-bottom:1px dashed rgba(255,255,255,.06);font-size:11.5px}
+  .mkdbg-r.cur{background:rgba(255,255,255,.04);border-radius:5px}
+  .mkdbg-r.bad .l1 .t{color:#ff7a90}
+  .mkdbg-r .l1{display:flex;align-items:center;gap:8px}
+  .mkdbg-r .l1 .n{color:#8b95a8;min-width:46px}
+  .mkdbg-r .l1 .t{color:#e6ebf5}
+  .mkdbg-r .l1 .mkdbg-p{margin-left:auto}
+  .mkdbg-r .l2{color:#8b95a8;font-size:10.5px;margin-top:3px;padding-left:46px;line-height:1.5;word-break:break-word}
+  .mkdbg-p{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);
+    color:#c8d0dd;border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer;font-family:inherit}
+  .mkdbg-evt{margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1);
+    color:#6f7a8d;font-size:10px;line-height:1.7}
+  .mkdbg-evt .at{color:#4d5666}
+  .mkdbg-f{display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid rgba(255,255,255,.1)}
+  .mkdbg-c{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);color:#dfe5ef;
+    border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit}
+  .mkdbg-msg{color:#7fd7a3;font-size:11px}
+  .mkdbg-empty{color:#6f7a8d;padding:8px 0;font-size:11px}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}

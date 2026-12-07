@@ -10,6 +10,7 @@ import { getComic, normalize, comicCache, errTip, api, chapterUrl } from './api.
 import { openSwitch } from './comic.js';
 import { markRead } from './history.js';
 import { runtime } from './runtime.js';
+import { createReaderDebug } from './debug.js';
 
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -236,6 +237,17 @@ import { runtime } from './runtime.js';
      */
     const netType = (navigator.connection && navigator.connection.effectiveType) || '';
     const AHEAD = /2g$/.test(netType) ? 3 : /3g$/.test(netType) ? 5 : 7;
+
+    /* 诊断面板：把「这页为什么是黑的」变成可读的事实。
+     * 地址带 ?dbg=1 或按 Ctrl+Shift+D 打开；不看的时候就只是个空闭包，不占渲染。 */
+    const dbg = createReaderDebug({
+      images: data.images,
+      wraps: () => pageWraps,
+      netType,
+      ahead: AHEAD,
+      chapter: `${src}/${comicId}/${chapterId}`,
+    });
+
     const preloadedImgs = new Set();
     const preloadAhead = (n) => {
       const end = Math.min(data.images.length, n + AHEAD);
@@ -243,6 +255,7 @@ import { runtime } from './runtime.js';
         const u = data.images[i];
         if (!u || preloadedImgs.has(u)) continue;
         preloadedImgs.add(u);
+        dbg.note(i, 'prefetch', { via: '预取' });
         const im = new Image();
         im.decoding = 'async';
         im.fetchPriority = 'low'; // 当前屏那张由 IO 设 high，先让它走
@@ -266,12 +279,14 @@ import { runtime } from './runtime.js';
       wrap.className = 'pwrap';
       const im = document.createElement('img');
       im.alt = String(i + 1);
+      im.dataset.i = String(i);
       im.decoding = 'async';
       im.dataset.dsrc = src;
       if (i < EAGER) {
         im.loading = 'eager';
         if (i === 0) im.fetchPriority = 'high';
         im.src = src;
+        dbg.note(i, 'src', { via: '首屏' });
       } else {
         im.loading = 'lazy';   // 留给老浏览器兜底；真正生效的是下面的 observer
         gated.push(im);
@@ -281,6 +296,7 @@ import { runtime } from './runtime.js';
 
       im.addEventListener('load', () => {
         wrap.classList.add('on'); // 没加载完的页底色略亮，加载好就归位
+        dbg.note(i, 'ok', { w: im.naturalWidth, h: im.naturalHeight });
         queueLoadHint();
         if (d) return; // 比例一开始就知道 → 盒子高度没变，位置表不用作废
         const v = [im.naturalWidth, im.naturalHeight];
@@ -290,9 +306,10 @@ import { runtime } from './runtime.js';
         onLayoutChange(); // 这张图撑开了，下面所有页的位置都变了
       });
       im.addEventListener('error', () => {
-        if (im.dataset.retry) { wrap.classList.add('err'); queueLoadHint(); return; }
+        if (im.dataset.retry) { wrap.classList.add('err'); dbg.note(i, 'err'); queueLoadHint(); return; }
         im.dataset.retry = '1';
-        setTimeout(() => { im.src = src; }, 1200);
+        dbg.note(i, 'err', { first: true });
+        setTimeout(() => { im.src = src; dbg.note(i, 'retry'); }, 1200);
       });
       wrap.appendChild(im);
       // 缓存里已有的图可能在监听挂上之前就 complete 了，这里补一次，免得底色一直亮着
@@ -302,6 +319,7 @@ import { runtime } from './runtime.js';
         wrap.classList.remove('err');
         delete im.dataset.retry;
         im.src = src;
+        dbg.note(i, 'src', { via: '手动重试' });
       });
       frag.appendChild(wrap);
     });
@@ -326,6 +344,7 @@ import { runtime } from './runtime.js';
               im.loading = 'eager';
               im.fetchPriority = 'high';
               im.src = im.dataset.dsrc;
+              dbg.note(Number(im.dataset.i), 'src', { via: '进入视口前' });
             }
           }
         }, { rootMargin: ahead });
@@ -342,6 +361,9 @@ import { runtime } from './runtime.js';
        现在位置表只在「布局真的变了」时失效（图片撑开、换图片宽度、窗口尺寸变化）。 */
     const pageWraps = [...reader.querySelectorAll('.pwrap')];
     let pageTops = null; // null = 位置表需要重新量
+
+    // ?dbg=1 直接带着面板进来（必须放在 pageWraps 之后：面板要读它）
+    if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();
 
     function invalidateTops() {
       pageTops = null;
@@ -372,6 +394,7 @@ import { runtime } from './runtime.js';
     const rload = document.getElementById('rload');
     const rloadTxt = rload && rload.querySelector('span');
     let hintQueued = false;
+    let hintTimer = 0;
     function queueLoadHint() {
       if (hintQueued) return;
       hintQueued = true;
@@ -379,6 +402,10 @@ import { runtime } from './runtime.js';
     }
     function updateLoadHint() {
       if (!rload) return;
+      if (!rload.isConnected) { // 已经离开阅读器：别让 500ms 的刷新定时器空转
+        if (hintTimer) { clearTimeout(hintTimer); hintTimer = 0; }
+        return;
+      }
       const [n, total] = pageInfo();
       const ready = (w) => {
         const im = w && w.querySelector('img');
@@ -392,7 +419,17 @@ import { runtime } from './runtime.js';
         const r = b.getBoundingClientRect();
         if (r.top < window.innerHeight && r.bottom > 0 && !ready(b) && !b.classList.contains('err')) busy = n + 1;
       }
-      if (busy) rloadTxt.textContent = '载入中 ' + busy + '/' + total;
+      if (busy) {
+        /* 带上「已经等了多久」：读者能自己分辨「刚滚到」和「卡了 8 秒」，
+         * 也省得再来问一句「你等了多久才出图」。1.2s 内不加，免得每个瞬间都在跳字。 */
+        const ms = dbg.waitMs(busy - 1);
+        const sec = ms > 1200 ? ' · ' + (ms / 1000).toFixed(1) + 's' : '';
+        rloadTxt.textContent = '载入中 ' + busy + '/' + total + sec;
+        if (!hintTimer) hintTimer = setTimeout(() => { hintTimer = 0; updateLoadHint(); }, 500);
+      } else if (hintTimer) {
+        clearTimeout(hintTimer);
+        hintTimer = 0;
+      }
       rload.hidden = !busy;
     }
     queueLoadHint(); // 刚进阅读器时也要显示，等第一次滚动就太晚了
