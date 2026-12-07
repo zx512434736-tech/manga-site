@@ -228,13 +228,10 @@ import { createReaderDebug } from './debug.js';
       : [];
     let nextImgsPrefetched = false;
 
-    /* 图片提前加载：从当前位置往后预取 N 张，已预取过的 URL 不再重复请求。
-     *
-     * N 按「页数」而不是视口比例给：实测一张冷图要 1.8–2.4s（边缘 MISS 时从图床直取），
-     * 而单页高度跟宽度走、跟视口无关——桌面宽屏上这一话有的页有 2300px 高，
-     * 原来 IO 的 2.5 个视口（约 1570px）连一页都盖不住，滚两下就撞上空白。
-     * 2g 给 3 页、3g 5 页、4g 7 页；再往前就接近「整章排队」的限流区（75 页一次拉完撞过）。
-     */
+    /* 提前多少页开始排队。按「页数」而不是视口比例给：一张冷图要 1.8–2.4s（边缘
+     * MISS 时从图床直取），而单页高度跟宽度走、跟视口无关——桌面宽屏上这一话有的页
+     * 有 2300px 高，原来 IO 的 2.5 个视口（约 1570px）连一页都盖不住。
+     * 2g 给 3 页、3g 5 页、4g 7 页；再往前就接近「整章排队」的限流区。 */
     const netType = (navigator.connection && navigator.connection.effectiveType) || '';
     const AHEAD = /2g$/.test(netType) ? 3 : /3g$/.test(netType) ? 5 : 7;
 
@@ -248,20 +245,92 @@ import { createReaderDebug } from './debug.js';
       chapter: `${src}/${comicId}/${chapterId}`,
     });
 
-    const preloadedImgs = new Set();
-    const preloadAhead = (n) => {
-      const end = Math.min(data.images.length, n + AHEAD);
-      for (let i = Math.max(0, n - 1); i < end; i++) {
-        const u = data.images[i];
-        if (!u || preloadedImgs.has(u)) continue;
-        preloadedImgs.add(u);
+    /* ---- 预取闸门：串行 + 给视口让路 -------------------------------------
+     *
+     * 一份线上快照（h2、queue 全在 8ms 以内）把问题指得很清楚：排在前面的
+     * 不是连接、不是服务端，而是 transfer —— 收 50–150KB 花了 6.7s / 11.5s /
+     * 35.2s，有效吞吐低到 2–15KB/s；同一批里命中浏览器缓存的只要 2–9ms。
+     *
+     * 带宽固定时 h2 会把带宽均分给所有流。原来 7 张预取 + IO 提前几屏 +
+     * 首屏 3 张，同时在飞 14 个流，正在看的那一张只分到 1/14：本地把带宽钉在
+     * 120KB/s 复现，跳页后视口图要等 9.1 秒，跟你看到的完全一致。
+     *
+     * 所以预取不再「一次性排 N 张」，而是：
+     *   1) 同时在飞最多 1 张 —— 算过账：带宽 B、页大小 S、翻页速度 v 时，
+     *      并发 N 下预取一页要 N·S/B，追上滚动需 N ≤ B/(S·v)。实测 B≈120KB/s、
+     *      S≈70KB、v≈0.8 页/s，N 最多 2，还得扣掉视口那张，所以预取只留 1 张；
+     *   2) 视口里还有没就绪的图就一张都不发 —— 让它独占带宽；
+     *   3) 视口图一就绪，立刻续上预取。滚动时窗口整体前移，队列跟着换。
+     */
+    const PREFETCH_MAX = 1;
+    let wantStart = 1;
+    let wantEnd = 1;
+    let fetching = 0;
+    const fetched = new Set(); // 已经发起过请求的页，不重复发
+
+    /** 视口里（含跨屏那半页）还有没就绪的图吗。失败的页不算：它有自己的重试按钮。
+     *  从当前页前后各两页开始看，不从第 1 页遍历——读到第 100 页时那是 100 次
+     *  getBoundingClientRect，会反复强制布局。 */
+    function viewportBusy() {
+      const vh = window.innerHeight;
+      const n = currentPage(window.scrollY + 10); // 1 起
+      const from = Math.max(0, n - 3);
+      const to = Math.min(pageWraps.length, n + 2);
+      for (let k = from; k < to; k++) {
+        const w = pageWraps[k];
+        if (!w) continue;
+        if (w.classList.contains('err')) continue;
+        const r = w.getBoundingClientRect();
+        if (r.bottom <= 0 || r.top >= vh) continue;
+        const im = w.querySelector('img');
+        if (im && !(im.complete && im.naturalWidth > 0)) return true;
+      }
+      return false;
+    }
+
+    function pumpPrefetch() {
+      if (!pageWraps.length) return;
+      if (viewportBusy()) return; // 视口优先，预取先歇着
+      while (fetching < PREFETCH_MAX) {
+        let i = -1;
+        for (let k = wantStart - 1; k < wantEnd; k++) {
+          if (data.images[k] && !fetched.has(k)) { i = k; break; }
+        }
+        if (i < 0) return;
+        fetched.add(i);
+        fetching++;
         dbg.note(i, 'prefetch', { via: '预取' });
         const im = new Image();
         im.decoding = 'async';
-        im.fetchPriority = 'low'; // 当前屏那张由 IO 设 high，先让它走
-        im.src = u;
+        im.fetchPriority = 'low';
+        let fired = false;
+        const done = () => {
+          if (fired) return; // onload 之后超时还会再来一次
+          fired = true;
+          fetching--;
+          queuePump();
+        };
+        const tid = setTimeout(done, 20000); // 请求挂死时别把闸门焊住
+        im.onload = im.onerror = () => { clearTimeout(tid); done(); };
+        im.src = data.images[i];
         if (im.decode) im.decode().catch(() => {});
       }
+    }
+
+    /* 滚动时 updateSlider 每帧都会调进来，这里合到下一帧并做 100ms 节流：
+     * viewportBusy 每次要量几页的 boundingRect，逐帧量没必要。 */
+    let pumpAt = 0;
+    function queuePump() {
+      const t = performance.now();
+      if (t < pumpAt) return;
+      pumpAt = t + 100;
+      requestAnimationFrame(pumpPrefetch);
+    }
+
+    const preloadAhead = (n) => {
+      wantStart = Math.max(1, n);
+      wantEnd = Math.min(data.images.length, n + AHEAD);
+      queuePump();
     };
     const reader = document.getElementById('reader');
     const frag = document.createDocumentFragment();
@@ -298,6 +367,7 @@ import { createReaderDebug } from './debug.js';
         wrap.classList.add('on'); // 没加载完的页底色略亮，加载好就归位
         dbg.note(i, 'ok', { w: im.naturalWidth, h: im.naturalHeight });
         queueLoadHint();
+        queuePump(); // 视口这张到位了，预取可以续上
         if (d) return; // 比例一开始就知道 → 盒子高度没变，位置表不用作废
         const v = [im.naturalWidth, im.naturalHeight];
         if (dims) dims.set(src, v);
@@ -306,7 +376,13 @@ import { createReaderDebug } from './debug.js';
         onLayoutChange(); // 这张图撑开了，下面所有页的位置都变了
       });
       im.addEventListener('error', () => {
-        if (im.dataset.retry) { wrap.classList.add('err'); dbg.note(i, 'err'); queueLoadHint(); return; }
+        if (im.dataset.retry) {
+          wrap.classList.add('err');
+          dbg.note(i, 'err');
+          queueLoadHint();
+          queuePump(); // 这页挂了别再挡着预取
+          return;
+        }
         im.dataset.retry = '1';
         dbg.note(i, 'err', { first: true });
         setTimeout(() => { im.src = src; dbg.note(i, 'retry'); }, 1200);
@@ -328,10 +404,11 @@ import { createReaderDebug } from './debug.js';
     let io = null;
     if (gated.length) {
       if (typeof IntersectionObserver === 'function') {
-        /* IO 现在主要负责「跳转」：按顺序往下读时，preloadAhead 已经按页数把
-         * 后面 N 页排上队了；从进度条或目录直接跳到中间时，还是得靠它兜住。
-         * 提前量仍跟着网络走（慢网多提前几屏）。 */
-        const ahead = /2g$/.test(netType) ? '600% 0px' : /3g$/.test(netType) ? '400% 0px' : '250% 0px';
+        /* IO 只负责「跳转兜底」和「即将进视口的一两页」：更远的那几页交给
+         * 上面的预取闸门（它串行、可让路）。原来上下各 2.5 屏，等于自己又
+         * 加了 5–7 个并发流，把视口那张的带宽摊薄了——实测同时 14 个流时
+         * 视口图要 9.1 秒。现在收到一屏多一点，慢网仍多留一点余量。 */
+        const ahead = /2g$/.test(netType) ? '200% 0px' : '130% 0px';
         io = new IntersectionObserver((entries) => {
           for (const en of entries) {
             if (!en.isIntersecting) continue;
@@ -353,14 +430,15 @@ import { createReaderDebug } from './debug.js';
         gated.forEach((im) => { im.src = im.dataset.dsrc; });
       }
     }
-    preloadAhead(1);
-
     /* ---- 页码定位：一次量好每页的绝对位置，滚动时二分找 ----
        原来每次 scroll 都 querySelectorAll + 逐页 getBoundingClientRect：
        179 页的章节读到后半程，每帧要量一百多个元素，中低端手机上必掉帧。
        现在位置表只在「布局真的变了」时失效（图片撑开、换图片宽度、窗口尺寸变化）。 */
     const pageWraps = [...reader.querySelectorAll('.pwrap')];
     let pageTops = null; // null = 位置表需要重新量
+
+    // 第一发预取排在 pageWraps 之后：闸门要靠它量「视口忙不忙」
+    preloadAhead(1);
 
     // ?dbg=1 直接带着面板进来（必须放在 pageWraps 之后：面板要读它）
     if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();

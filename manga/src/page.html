@@ -2944,21 +2944,73 @@
       ahead: AHEAD,
       chapter: `${src}/${comicId}/${chapterId}`
     });
-    const preloadedImgs = /* @__PURE__ */ new Set();
-    const preloadAhead = (n) => {
-      const end = Math.min(data.images.length, n + AHEAD);
-      for (let i = Math.max(0, n - 1); i < end; i++) {
-        const u = data.images[i];
-        if (!u || preloadedImgs.has(u)) continue;
-        preloadedImgs.add(u);
+    const PREFETCH_MAX = 1;
+    let wantStart = 1;
+    let wantEnd = 1;
+    let fetching = 0;
+    const fetched = /* @__PURE__ */ new Set();
+    function viewportBusy() {
+      const vh = window.innerHeight;
+      const n = currentPage(window.scrollY + 10);
+      const from = Math.max(0, n - 3);
+      const to = Math.min(pageWraps.length, n + 2);
+      for (let k = from; k < to; k++) {
+        const w = pageWraps[k];
+        if (!w) continue;
+        if (w.classList.contains("err")) continue;
+        const r = w.getBoundingClientRect();
+        if (r.bottom <= 0 || r.top >= vh) continue;
+        const im = w.querySelector("img");
+        if (im && !(im.complete && im.naturalWidth > 0)) return true;
+      }
+      return false;
+    }
+    function pumpPrefetch() {
+      if (!pageWraps.length) return;
+      if (viewportBusy()) return;
+      while (fetching < PREFETCH_MAX) {
+        let i = -1;
+        for (let k = wantStart - 1; k < wantEnd; k++) {
+          if (data.images[k] && !fetched.has(k)) {
+            i = k;
+            break;
+          }
+        }
+        if (i < 0) return;
+        fetched.add(i);
+        fetching++;
         dbg.note(i, "prefetch", { via: "预取" });
         const im = new Image();
         im.decoding = "async";
         im.fetchPriority = "low";
-        im.src = u;
+        let fired = false;
+        const done = () => {
+          if (fired) return;
+          fired = true;
+          fetching--;
+          queuePump();
+        };
+        const tid = setTimeout(done, 2e4);
+        im.onload = im.onerror = () => {
+          clearTimeout(tid);
+          done();
+        };
+        im.src = data.images[i];
         if (im.decode) im.decode().catch(() => {
         });
       }
+    }
+    let pumpAt = 0;
+    function queuePump() {
+      const t = performance.now();
+      if (t < pumpAt) return;
+      pumpAt = t + 100;
+      requestAnimationFrame(pumpPrefetch);
+    }
+    const preloadAhead = (n) => {
+      wantStart = Math.max(1, n);
+      wantEnd = Math.min(data.images.length, n + AHEAD);
+      queuePump();
     };
     const reader = document.getElementById("reader");
     const frag = document.createDocumentFragment();
@@ -2987,6 +3039,7 @@
         wrap.classList.add("on");
         dbg.note(i, "ok", { w: im.naturalWidth, h: im.naturalHeight });
         queueLoadHint();
+        queuePump();
         if (d) return;
         const v = [im.naturalWidth, im.naturalHeight];
         if (dims) dims.set(src2, v);
@@ -2999,6 +3052,7 @@
           wrap.classList.add("err");
           dbg.note(i, "err");
           queueLoadHint();
+          queuePump();
           return;
         }
         im.dataset.retry = "1";
@@ -3023,7 +3077,7 @@
     let io = null;
     if (gated.length) {
       if (typeof IntersectionObserver === "function") {
-        const ahead = /2g$/.test(netType) ? "600% 0px" : /3g$/.test(netType) ? "400% 0px" : "250% 0px";
+        const ahead = /2g$/.test(netType) ? "200% 0px" : "130% 0px";
         io = new IntersectionObserver((entries) => {
           for (const en of entries) {
             if (!en.isIntersecting) continue;
@@ -3044,9 +3098,9 @@
         });
       }
     }
-    preloadAhead(1);
     const pageWraps = [...reader.querySelectorAll(".pwrap")];
     let pageTops = null;
+    preloadAhead(1);
     if (/[?&]dbg=1(&|$)/.test(location.search)) dbg.open();
     function invalidateTops() {
       pageTops = null;
