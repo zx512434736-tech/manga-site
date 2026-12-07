@@ -93,12 +93,18 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     return { code: 'wait', text: '请求中', ms };
   }
 
-  /** 浏览器自己记的这条资源：下载耗时 / 字节 / 是否命中本地缓存 */
+  /* 浏览器自己记的这条资源。光看 duration 分不清「排队等连接」「链路慢」「带宽不够」，
+   * 所以把时间轴拆开：
+   *   queue    = requestStart - startTime   在连接池里等着
+   *   ttfb     = responseStart - requestStart  发出到收到首字节（链路 + 服务端）
+   *   transfer = responseEnd - responseStart   首字节到收完（带宽）
+   * 再带上 nextHopProtocol：h1 同域最多 6 个并发，h2/h3 才谈得上并发。 */
   function timingOf(src) {
     if (!src || !performance.getEntriesByName) return null;
     const list = performance.getEntriesByName(src);
     const e = list[list.length - 1];
     if (!e) return null;
+    const sub = (a, b) => (a && b ? Math.max(0, Math.round(a - b)) : 0);
     return {
       ms: Math.round(e.duration),
       size: e.transferSize,
@@ -106,7 +112,51 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       // transferSize 为 0 但有 body → 走的内存/磁盘缓存，没走网络
       cached: e.transferSize === 0 && e.encodedBodySize > 0,
       status: e.responseStatus,
+      queue: sub(e.requestStart, e.startTime),
+      ttfb: sub(e.responseStart, e.requestStart),
+      transfer: sub(e.responseEnd, e.responseStart),
+      proto: e.nextHopProtocol || '',
+      // workerStart > 0 且早于 startTime 说明 Service Worker 插了一手
+      worker: Math.round(e.workerStart || 0),
     };
+  }
+
+  function fmt(ms) {
+    if (ms === undefined || ms === null) return '-';
+    return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms';
+  }
+
+  /** 一句话结论。读者不该对着一堆数字自己推——说不出「慢在哪」就等于没测。 */
+  function verdict() {
+    const ts = [];
+    let inflight = 0;
+    for (let i = 0; i < wraps().length; i++) {
+      const im = imgAt(i);
+      if (!im) continue;
+      if (im.getAttribute('src') && !(im.complete && im.naturalWidth > 0)) inflight++;
+      const t = timingOf(im.src);
+      if (t && !t.cached) ts.push(t);
+    }
+    if (!ts.length) return '还没有完成的网络请求（全是缓存或还没开始）';
+    const med = (k) => {
+      const v = ts.map((t) => t[k] || 0).sort((a, b) => a - b);
+      return v[Math.floor(v.length / 2)] || 0;
+    };
+    const q = med('queue');
+    const ttfb = med('ttfb');
+    const tr = med('transfer');
+    const bytes = med('size') || med('body');
+    const protos = [...new Set(ts.map((t) => t.proto).filter(Boolean))];
+    const out = [];
+    if (q > 500) out.push('排队 ' + fmt(q) + '（同时在飞 ' + inflight + ' 张）');
+    if (ttfb > 1500) out.push('首字节 ' + fmt(ttfb));
+    if (tr > 2000) {
+      const sp = tr > 0 ? Math.round(bytes / (tr / 1000) / 1024) : 0;
+      out.push('传输 ' + fmt(tr) + ' / ' + kb(bytes) + (sp ? ' ≈ ' + sp + 'K/s' : ''));
+    }
+    if (protos.some((p) => p.indexOf('http/1') === 0)) out.push('走 HTTP/1.1（同域最多 6 并发）');
+    if (!out.length) return '各段都正常 · 样本 ' + ts.length + ' 张 · 中位 ' + fmt(med('ms'));
+    return '慢在 → ' + out.join(' · ');
   }
 
   function kb(n) {
@@ -168,8 +218,11 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     } else if (s.code === 'retry') {
       tail = '取图失败' + httpTxt + ' · 1.2 秒后自动重试一次';
     } else if (rt) {
-      tail = '下载 ' + rt.ms + 'ms · ' + kb(rt.size) + (rt.cached ? ' · 命中本地缓存' : '') +
-        (rt.status && rt.status !== 200 ? ' · HTTP ' + rt.status : '');
+      tail = rt.cached
+        ? '命中本地缓存 · ' + kb(rt.body)
+        : '排队 ' + fmt(rt.queue) + ' · 首字节 ' + fmt(rt.ttfb) + ' · 传输 ' + fmt(rt.transfer) +
+          ' · ' + (rt.proto || '?') + ' · ' + kb(rt.size) +
+          (rt.status && rt.status !== 200 ? ' · HTTP ' + rt.status : '');
     } else if (s.code === 'wait') {
       tail = '还在下载，已等 ' + sec + 's';
     } else if (s.code === 'idle' && st.has(i) && st.get(i).tries) {
@@ -218,6 +271,7 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       '<button class="mkdbg-x" title="关闭">✕</button></div>' +
       '<div class="mkdbg-sum">就绪 ' + c.ok + ' · 请求中 ' + c.wait + ' · 失败 ' + c.err +
       ' · 未排队 ' + (c.total - c.ok - c.wait - c.err) + '</div>' +
+      '<div class="mkdbg-verdict">' + verdict() + '</div>' +
       '<div class="mkdbg-b">' +
       (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') +
       '<div class="mkdbg-evt">' + evtHtml() + '</div>' +

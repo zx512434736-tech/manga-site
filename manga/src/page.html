@@ -278,6 +278,8 @@
   .mkdbg-s{margin-left:auto;color:#8892a6;font-size:11px}
   .mkdbg-x{background:none;border:0;color:#8892a6;font-size:14px;cursor:pointer;padding:0 2px}
   .mkdbg-sum{padding:6px 10px;color:#8892a6;border-bottom:1px solid rgba(255,255,255,.06)}
+  .mkdbg-verdict{padding:5px 10px;color:#ffbe6b;font-size:11px;
+    border-bottom:1px solid rgba(255,255,255,.06);line-height:1.5}
   .mkdbg-b{overflow:auto;padding:4px 10px 8px}
   .mkdbg-r{padding:5px 4px;border-bottom:1px dashed rgba(255,255,255,.06);font-size:11.5px}
   .mkdbg-r.cur{background:rgba(255,255,255,.04);border-radius:5px}
@@ -2502,14 +2504,56 @@
       const list = performance.getEntriesByName(src);
       const e = list[list.length - 1];
       if (!e) return null;
+      const sub = (a, b) => a && b ? Math.max(0, Math.round(a - b)) : 0;
       return {
         ms: Math.round(e.duration),
         size: e.transferSize,
         body: e.encodedBodySize,
         // transferSize 为 0 但有 body → 走的内存/磁盘缓存，没走网络
         cached: e.transferSize === 0 && e.encodedBodySize > 0,
-        status: e.responseStatus
+        status: e.responseStatus,
+        queue: sub(e.requestStart, e.startTime),
+        ttfb: sub(e.responseStart, e.requestStart),
+        transfer: sub(e.responseEnd, e.responseStart),
+        proto: e.nextHopProtocol || "",
+        // workerStart > 0 且早于 startTime 说明 Service Worker 插了一手
+        worker: Math.round(e.workerStart || 0)
       };
+    }
+    function fmt(ms) {
+      if (ms === void 0 || ms === null) return "-";
+      return ms >= 1e3 ? (ms / 1e3).toFixed(1) + "s" : ms + "ms";
+    }
+    function verdict() {
+      const ts = [];
+      let inflight = 0;
+      for (let i = 0; i < wraps().length; i++) {
+        const im = imgAt(i);
+        if (!im) continue;
+        if (im.getAttribute("src") && !(im.complete && im.naturalWidth > 0)) inflight++;
+        const t = timingOf(im.src);
+        if (t && !t.cached) ts.push(t);
+      }
+      if (!ts.length) return "还没有完成的网络请求（全是缓存或还没开始）";
+      const med = (k) => {
+        const v = ts.map((t) => t[k] || 0).sort((a, b) => a - b);
+        return v[Math.floor(v.length / 2)] || 0;
+      };
+      const q = med("queue");
+      const ttfb = med("ttfb");
+      const tr = med("transfer");
+      const bytes = med("size") || med("body");
+      const protos = [...new Set(ts.map((t) => t.proto).filter(Boolean))];
+      const out = [];
+      if (q > 500) out.push("排队 " + fmt(q) + "（同时在飞 " + inflight + " 张）");
+      if (ttfb > 1500) out.push("首字节 " + fmt(ttfb));
+      if (tr > 2e3) {
+        const sp = tr > 0 ? Math.round(bytes / (tr / 1e3) / 1024) : 0;
+        out.push("传输 " + fmt(tr) + " / " + kb(bytes) + (sp ? " ≈ " + sp + "K/s" : ""));
+      }
+      if (protos.some((p) => p.indexOf("http/1") === 0)) out.push("走 HTTP/1.1（同域最多 6 并发）");
+      if (!out.length) return "各段都正常 · 样本 " + ts.length + " 张 · 中位 " + fmt(med("ms"));
+      return "慢在 → " + out.join(" · ");
     }
     function kb(n) {
       if (!n && n !== 0) return "-";
@@ -2561,7 +2605,7 @@
       } else if (s.code === "retry") {
         tail = "取图失败" + httpTxt + " · 1.2 秒后自动重试一次";
       } else if (rt) {
-        tail = "下载 " + rt.ms + "ms · " + kb(rt.size) + (rt.cached ? " · 命中本地缓存" : "") + (rt.status && rt.status !== 200 ? " · HTTP " + rt.status : "");
+        tail = rt.cached ? "命中本地缓存 · " + kb(rt.body) : "排队 " + fmt(rt.queue) + " · 首字节 " + fmt(rt.ttfb) + " · 传输 " + fmt(rt.transfer) + " · " + (rt.proto || "?") + " · " + kb(rt.size) + (rt.status && rt.status !== 200 ? " · HTTP " + rt.status : "");
       } else if (s.code === "wait") {
         tail = "还在下载，已等 " + sec + "s";
       } else if (s.code === "idle" && st.has(i) && st.get(i).tries) {
@@ -2586,7 +2630,7 @@
       const cur = here() + 1;
       const net = netType || "未知";
       const parts = rows().map(rowHtml).join("");
-      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><span class="mkdbg-s">' + net + " · 提前 " + ahead + " 页 · " + cur + "/" + c.total + '</span><button class="mkdbg-x" title="关闭">✕</button></div><div class="mkdbg-sum">就绪 ' + c.ok + " · 请求中 " + c.wait + " · 失败 " + c.err + " · 未排队 " + (c.total - c.ok - c.wait - c.err) + '</div><div class="mkdbg-b">' + (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') + '<div class="mkdbg-evt">' + evtHtml() + '</div></div><div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button><button class="mkdbg-c" data-act="probe-cur">探测当前页</button><span class="mkdbg-msg"></span></div>';
+      panel.innerHTML = '<div class="mkdbg-h"><b>阅读器诊断</b><span class="mkdbg-s">' + net + " · 提前 " + ahead + " 页 · " + cur + "/" + c.total + '</span><button class="mkdbg-x" title="关闭">✕</button></div><div class="mkdbg-sum">就绪 ' + c.ok + " · 请求中 " + c.wait + " · 失败 " + c.err + " · 未排队 " + (c.total - c.ok - c.wait - c.err) + '</div><div class="mkdbg-verdict">' + verdict() + '</div><div class="mkdbg-b">' + (parts || '<div class="mkdbg-empty">视口附近没有卡住的页</div>') + '<div class="mkdbg-evt">' + evtHtml() + '</div></div><div class="mkdbg-f"><button class="mkdbg-c">复制诊断</button><button class="mkdbg-c" data-act="probe-cur">探测当前页</button><span class="mkdbg-msg"></span></div>';
     }
     function evtHtml() {
       const list = events.slice(-12).reverse();
