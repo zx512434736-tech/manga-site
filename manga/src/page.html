@@ -249,6 +249,22 @@
    * 1200×1600（0.75）这类，跨源实测中位 0.69。取 2:3(0.667) 让两个源的占位误差都在
    * 一成半以内——占位越准，图片撑开时把下面的页顶走、正读的那一行飘掉的幅度就越小。 */
   .reader img{display:block;width:100%;height:auto;aspect-ratio:auto 2/3;background:var(--pagebg)}
+  /* 还没加载完的页：底色比页面底色亮一点点，跟「加载好的黑底页」区分开。
+   * 不支持 color-mix 的浏览器退回原底色，只是少这层视觉提示，不影响功能。 */
+  .pwrap:not(.on){background:color-mix(in srgb, var(--pagebg) 86%, #8b93a7)}
+  .pwrap:not(.on) img{background:transparent}
+  /* 当前屏那一页没就绪时底部的小提示：黑块是在载入，不是坏了 */
+  .rload{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:24;
+    display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;
+    background:rgba(10,14,24,.82);border:1px solid rgba(255,255,255,.1);
+    color:#c3cad9;font-size:12px;letter-spacing:.3px;pointer-events:none}
+  .rload[hidden]{display:none}
+  .rload i{width:7px;height:7px;border-radius:50%;background:#ff5cad;
+    animation:ldot 1.1s ease-in-out infinite}
+  @keyframes ldot{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
+  body.rbg-paper .rload{background:rgba(255,255,255,.9);border-color:rgba(0,0,0,.12);color:#5b5346}
+  /* 菜单露出来时控制条在底部，提示条得让开 */
+  body:not(.ui-hidden) .rload{bottom:100px}
   .pwrap.err img{opacity:0}
   .pwrap.err::after{content:"这页没取到 · 点一下重试";position:absolute;inset:0;display:flex;
     align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;cursor:pointer}
@@ -2523,6 +2539,7 @@
       <button class="side prev" id="prevSide" ${prevId ? "" : "disabled"} title="上一章（←）" aria-label="上一章">‹</button>
       <button class="side next" id="nextSide" ${nextId ? "" : "disabled"} title="下一章（→）" aria-label="下一章">›</button>
       <div class="reader" id="reader"></div>
+      <div class="rload" id="rload" hidden><i></i><span>载入中</span></div>
       <div class="rbot" id="rbot">
         <div class="rb-slider">
           <input type="range" id="pageRange" min="0" max="1000" value="0" aria-label="阅读进度" />
@@ -2557,15 +2574,18 @@
     const prefetchNext = (n) => prefetchChapter(src, comicId, nextId, nextMeta && nextMeta.alt, n);
     const prefetchTimers = nextId ? [setTimeout(() => prefetchNext(0), 300), setTimeout(() => prefetchNext(6), 1500)] : [];
     let nextImgsPrefetched = false;
+    const netType = navigator.connection && navigator.connection.effectiveType || "";
+    const AHEAD = /2g$/.test(netType) ? 3 : /3g$/.test(netType) ? 5 : 7;
     const preloadedImgs = /* @__PURE__ */ new Set();
     const preloadAhead = (n) => {
-      const end = Math.min(data.images.length, n + 3);
+      const end = Math.min(data.images.length, n + AHEAD);
       for (let i = Math.max(0, n - 1); i < end; i++) {
         const u = data.images[i];
         if (!u || preloadedImgs.has(u)) continue;
         preloadedImgs.add(u);
         const im = new Image();
         im.decoding = "async";
+        im.fetchPriority = "low";
         im.src = u;
         if (im.decode) im.decode().catch(() => {
         });
@@ -2593,6 +2613,8 @@
       const d = dims && dims.get(src2);
       if (d) im.style.aspectRatio = d[0] + " / " + d[1];
       im.addEventListener("load", () => {
+        wrap.classList.add("on");
+        queueLoadHint();
         if (d) return;
         const v = [im.naturalWidth, im.naturalHeight];
         if (dims) dims.set(src2, v);
@@ -2603,6 +2625,7 @@
       im.addEventListener("error", () => {
         if (im.dataset.retry) {
           wrap.classList.add("err");
+          queueLoadHint();
           return;
         }
         im.dataset.retry = "1";
@@ -2611,6 +2634,7 @@
         }, 1200);
       });
       wrap.appendChild(im);
+      if (im.complete && im.naturalWidth > 0) wrap.classList.add("on");
       wrap.addEventListener("click", () => {
         if (!wrap.classList.contains("err")) return;
         wrap.classList.remove("err");
@@ -2623,14 +2647,17 @@
     let io = null;
     if (gated.length) {
       if (typeof IntersectionObserver === "function") {
-        const netType = navigator.connection && navigator.connection.effectiveType || "";
         const ahead = /2g$/.test(netType) ? "600% 0px" : /3g$/.test(netType) ? "400% 0px" : "250% 0px";
         io = new IntersectionObserver((entries) => {
           for (const en of entries) {
             if (!en.isIntersecting) continue;
             const im = en.target;
             io.unobserve(im);
-            if (!im.src) im.src = im.dataset.dsrc;
+            if (!im.src) {
+              im.loading = "eager";
+              im.fetchPriority = "high";
+              im.src = im.dataset.dsrc;
+            }
           }
         }, { rootMargin: ahead });
         gated.forEach((im) => io.observe(im));
@@ -2666,6 +2693,36 @@
     function pageInfo() {
       return [Math.max(1, currentPage(window.scrollY + 10)), pageWraps.length || 1];
     }
+    const rload = document.getElementById("rload");
+    const rloadTxt = rload && rload.querySelector("span");
+    let hintQueued = false;
+    function queueLoadHint() {
+      if (hintQueued) return;
+      hintQueued = true;
+      requestAnimationFrame(() => {
+        hintQueued = false;
+        updateLoadHint();
+      });
+    }
+    function updateLoadHint() {
+      if (!rload) return;
+      const [n, total] = pageInfo();
+      const ready = (w) => {
+        const im = w && w.querySelector("img");
+        return !!(im && im.complete && im.naturalWidth > 0);
+      };
+      const a = pageWraps[n - 1];
+      const b = pageWraps[n];
+      let busy = 0;
+      if (a && !ready(a) && !a.classList.contains("err")) busy = n;
+      else if (b) {
+        const r = b.getBoundingClientRect();
+        if (r.top < window.innerHeight && r.bottom > 0 && !ready(b) && !b.classList.contains("err")) busy = n + 1;
+      }
+      if (busy) rloadTxt.textContent = "载入中 " + busy + "/" + total;
+      rload.hidden = !busy;
+    }
+    queueLoadHint();
     window.addEventListener("resize", invalidateTops);
     dimsP.then((m) => {
       if (!m) return;
@@ -2736,6 +2793,7 @@
       const r = ratioNow();
       bar.style.transform = "scaleX(" + r + ")";
       updateSlider();
+      updateLoadHint();
       if (nextId && r > 0.55 && !nextImgsPrefetched) {
         nextImgsPrefetched = true;
         prefetchNext(6);

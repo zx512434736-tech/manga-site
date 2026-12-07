@@ -184,6 +184,7 @@ import { runtime } from './runtime.js';
       <button class="side prev" id="prevSide" ${prevId ? '' : 'disabled'} title="上一章（←）" aria-label="上一章">‹</button>
       <button class="side next" id="nextSide" ${nextId ? '' : 'disabled'} title="下一章（→）" aria-label="下一章">›</button>
       <div class="reader" id="reader"></div>
+      <div class="rload" id="rload" hidden><i></i><span>载入中</span></div>
       <div class="rbot" id="rbot">
         <div class="rb-slider">
           <input type="range" id="pageRange" min="0" max="1000" value="0" aria-label="阅读进度" />
@@ -226,16 +227,25 @@ import { runtime } from './runtime.js';
       : [];
     let nextImgsPrefetched = false;
 
-    // 图片提前加载：从当前位置往后预取 4 张（约 2 屏以上），已预取过的 URL 不再重复请求
+    /* 图片提前加载：从当前位置往后预取 N 张，已预取过的 URL 不再重复请求。
+     *
+     * N 按「页数」而不是视口比例给：实测一张冷图要 1.8–2.4s（边缘 MISS 时从图床直取），
+     * 而单页高度跟宽度走、跟视口无关——桌面宽屏上这一话有的页有 2300px 高，
+     * 原来 IO 的 2.5 个视口（约 1570px）连一页都盖不住，滚两下就撞上空白。
+     * 2g 给 3 页、3g 5 页、4g 7 页；再往前就接近「整章排队」的限流区（75 页一次拉完撞过）。
+     */
+    const netType = (navigator.connection && navigator.connection.effectiveType) || '';
+    const AHEAD = /2g$/.test(netType) ? 3 : /3g$/.test(netType) ? 5 : 7;
     const preloadedImgs = new Set();
     const preloadAhead = (n) => {
-      const end = Math.min(data.images.length, n + 3);
+      const end = Math.min(data.images.length, n + AHEAD);
       for (let i = Math.max(0, n - 1); i < end; i++) {
         const u = data.images[i];
         if (!u || preloadedImgs.has(u)) continue;
         preloadedImgs.add(u);
         const im = new Image();
         im.decoding = 'async';
+        im.fetchPriority = 'low'; // 当前屏那张由 IO 设 high，先让它走
         im.src = u;
         if (im.decode) im.decode().catch(() => {});
       }
@@ -270,6 +280,8 @@ import { runtime } from './runtime.js';
       if (d) im.style.aspectRatio = d[0] + ' / ' + d[1];
 
       im.addEventListener('load', () => {
+        wrap.classList.add('on'); // 没加载完的页底色略亮，加载好就归位
+        queueLoadHint();
         if (d) return; // 比例一开始就知道 → 盒子高度没变，位置表不用作废
         const v = [im.naturalWidth, im.naturalHeight];
         if (dims) dims.set(src, v);
@@ -278,11 +290,13 @@ import { runtime } from './runtime.js';
         onLayoutChange(); // 这张图撑开了，下面所有页的位置都变了
       });
       im.addEventListener('error', () => {
-        if (im.dataset.retry) { wrap.classList.add('err'); return; }
+        if (im.dataset.retry) { wrap.classList.add('err'); queueLoadHint(); return; }
         im.dataset.retry = '1';
         setTimeout(() => { im.src = src; }, 1200);
       });
       wrap.appendChild(im);
+      // 缓存里已有的图可能在监听挂上之前就 complete 了，这里补一次，免得底色一直亮着
+      if (im.complete && im.naturalWidth > 0) wrap.classList.add('on');
       wrap.addEventListener('click', () => {
         if (!wrap.classList.contains('err')) return;
         wrap.classList.remove('err');
@@ -296,17 +310,23 @@ import { runtime } from './runtime.js';
     let io = null;
     if (gated.length) {
       if (typeof IntersectionObserver === 'function') {
-        /* 提前多远开始取图，跟着网络走：慢网下多提前几屏，否则滚到了图还没下完；
-         * 快网维持 2.5 屏——再往前就容易一口气把源站撞进限流（整章一次拉正是
-         * 「限流」报错的主要来源）。effectiveType 取不到时按 4g 处理。 */
-        const netType = (navigator.connection && navigator.connection.effectiveType) || '';
+        /* IO 现在主要负责「跳转」：按顺序往下读时，preloadAhead 已经按页数把
+         * 后面 N 页排上队了；从进度条或目录直接跳到中间时，还是得靠它兜住。
+         * 提前量仍跟着网络走（慢网多提前几屏）。 */
         const ahead = /2g$/.test(netType) ? '600% 0px' : /3g$/.test(netType) ? '400% 0px' : '250% 0px';
         io = new IntersectionObserver((entries) => {
           for (const en of entries) {
             if (!en.isIntersecting) continue;
             const im = en.target;
             io.unobserve(im);
-            if (!im.src) im.src = im.dataset.dsrc;
+            if (!im.src) {
+              /* 必须先把 lazy 改掉：留着 lazy，元素还在视口外时浏览器会把请求
+               * 压到「快到了再发」，等于把 rootMargin 的提前量吃掉一半——
+               * 之前「下一页还是黑的」八成就是这么来的。 */
+              im.loading = 'eager';
+              im.fetchPriority = 'high';
+              im.src = im.dataset.dsrc;
+            }
           }
         }, { rootMargin: ahead });
         gated.forEach((im) => io.observe(im));
@@ -344,6 +364,38 @@ import { runtime } from './runtime.js';
     function pageInfo() {
       return [Math.max(1, currentPage(window.scrollY + 10)), pageWraps.length || 1];
     }
+
+    /* 当前屏那一页还没就绪时，底部给一条小提示。
+     * 起因：未加载的页底色就是页面底色（深色模式下近乎纯黑），跟「一张黑底的图」
+     * 长得一模一样，读者只能干等，分不清是在载入还是坏了。
+     * 只判断当前这一页，不遍历全部——126 页全扫一遍太贵。 */
+    const rload = document.getElementById('rload');
+    const rloadTxt = rload && rload.querySelector('span');
+    let hintQueued = false;
+    function queueLoadHint() {
+      if (hintQueued) return;
+      hintQueued = true;
+      requestAnimationFrame(() => { hintQueued = false; updateLoadHint(); });
+    }
+    function updateLoadHint() {
+      if (!rload) return;
+      const [n, total] = pageInfo();
+      const ready = (w) => {
+        const im = w && w.querySelector('img');
+        return !!(im && im.complete && im.naturalWidth > 0);
+      };
+      const a = pageWraps[n - 1];
+      const b = pageWraps[n]; // 视口偶尔跨两页（窄窗口 / 短页），顺手看一下
+      let busy = 0;
+      if (a && !ready(a) && !a.classList.contains('err')) busy = n; // 真取不到图的那页有自己的提示
+      else if (b) {
+        const r = b.getBoundingClientRect();
+        if (r.top < window.innerHeight && r.bottom > 0 && !ready(b) && !b.classList.contains('err')) busy = n + 1;
+      }
+      if (busy) rloadTxt.textContent = '载入中 ' + busy + '/' + total;
+      rload.hidden = !busy;
+    }
+    queueLoadHint(); // 刚进阅读器时也要显示，等第一次滚动就太晚了
     // 图片按真实比例撑开后高度会变，位置表跟着作废
     window.addEventListener('resize', invalidateTops);
 
@@ -428,6 +480,7 @@ import { runtime } from './runtime.js';
       const r = ratioNow();
       bar.style.transform = 'scaleX(' + r + ')';
       updateSlider();
+      updateLoadHint();
       // 读到一半就提前抓下一章的前几张图，不要等翻页时才现拉
       if (nextId && r > 0.55 && !nextImgsPrefetched) {
         nextImgsPrefetched = true;
