@@ -298,7 +298,7 @@ W漫画的全在后。搜「少年佣兵」时同一部作品一个在第 1 位�
 | 阅读器真机帧率实测 | 需要真手机，模拟器量不出帧率 | 觉得还有卡顿时 |
 | `/unlock` 改成 POST 提交令牌 | 已 302 清掉地址栏，只剩浏览器历史里的痕迹 | 想彻底干净时 |
 | `relay.py` token 走 header + 常量时间比较 | 漫士多/异次元下线后已经没有源在用 relay（`relay/relay.py` 还在 VPS 上跑着，Worker 侧调用已删） | 真要重新启用 relay 之前 |
-| `index.js` 拆成 `auth` / `http` / `parse` 多模块 | 1800 行仍可控，拆分会扩大改动面 | 下次大改之前 |
+| `index.js` 里的 `parse`（解析调度）仍没拆 | auth / http / imgproxy 已拆（见十四），剩下这块是规则调度，与 `rules.js` 的边界没那么清 | 想给 parse 单独写测试时 |
 | `chapNo` / `cleanChapters` 纯函数单测 | 目前靠 fixture 端到端覆盖，够用 | 想接 CI 时 |
 | 章节页 fixture 只覆盖 wmanhua（明文拼地址） | 漫画1234 的取图靠异步钩子，离线测不了（要连 reader 站） | 想给钩子做 mock 时 |
 
@@ -647,3 +647,39 @@ PASS 设置面板里有「图片线路」· 切回后 localStorage=proxy · 未�
 只看一条：**同一台设备、同一章节、钉死带宽下，直连的「视口就绪」是否稳定快过代理**。
 代理命中边缘缓存时是 2–9ms，直连不可能更快；直连的优势全在**冷图**（代理要回源收下整张再回传）。
 所以判据是「冷图批量翻页」这一档，不是「重复打开同一话」。在那之前默认值不动。
+
+---
+
+## 十四、后端拆模块：auth / http / imgproxy（2026-12-08）
+
+### 为什么这次拆了
+
+`index.js` 到 1962 行时，「待办」里那条还写着「1800 行仍可控」。真正压过阈值的是**测试空白**：
+108 项单测全在纯函数上，而最不可能一次改对、也最想盯住的两块——会话签名、图片代理白名单——
+一行测试都没有，只能靠线上 403/429 和「图全挂」来发现问题。拆开是为了能单测，不是为了行数好看。
+
+### 拆完的样子
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `http.js` | 160 | `SEC_HEADERS` / `PAGE_CSP` / `fetchT`（超时） / `mapLimit` / `json` / `html` |
+| `auth.js` | 135 | HMAC 会话签名、老 `mk=` 换发、`?t=` 首次解锁、失败限流 |
+| `imgproxy.js` | 230 | 主机白名单、Referer 逐源策略、类型判断（拒 SVG）、防盗链占位识别、边缘缓存 |
+
+`index.js` 1962 → 1560 行。`CACHE_FORMAT` 搬到了 `cache.js`：图片缓存键也要用它，
+放 index.js 会和 imgproxy 形成环。
+
+### 新增单测（108 → 136）
+
+- `test/auth.test.mjs`（17）：篡改签名、过期、换 `SITE_TOKEN` 即失效、老 `mk=` 换发、
+  错误令牌、`?t=` 路径、限流到上限后 429、没有 `cf-connecting-ip` 不计数
+- `test/imgproxy.test.mjs`（11）：`wmanhua.com.evil.com` / `evilwmanhua.com` 不放行、
+  大写主机、`ALLOWED_IMG_HOSTS` 额外主机、Referer 逐源、`image/svg+xml` 拒收、
+  `/link/link.webp` 识别、`imgPath` 编码
+
+### 搬代码本身踩到的坑
+
+`node --check` 与 `npm run check` 全过，但搜索接口已经坏了：`SEARCH_TIMEOUT` 跟着那一块被删，
+`/api/search` 每个源都回 `search_failed`，13 条结果变 0 条。`check` 的「源站解析规则」只验正则，
+不跑接口。**「只搬不改」也必须过一遍四门**（搜索 → 目录 → 章节 → 图片），
+check 通过不等于没搬坏。这条比拆分本身更值得记住。

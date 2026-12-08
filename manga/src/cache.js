@@ -11,6 +11,11 @@
 /** 过期后还留多久：这段时间里「先给旧的、后台再刷」，过了才真正回源等结果 */
 export const STALE_TTL = 6 * 3600;
 
+/** 缓存格式版本：改动缓存里的数据形状时 +1，旧条目自然失活。
+ *  放在这里而不是 index.js，是因为图片代理的缓存键也要用它（src/imgproxy.js）；
+ *  图片是内容寻址的，只跟这个版本走，不随解析规则刷新，免得改一次规则全量重下。 */
+export const CACHE_FORMAT = 3;
+
 /**
  * 读缓存。
  * @returns {null | { res: Response, stale: boolean }}

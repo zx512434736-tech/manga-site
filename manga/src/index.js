@@ -31,8 +31,13 @@ import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
 import { clusterByTitle, relevance, RELEVANT_FLOOR, FILTER_TRIGGER } from './titles.js';
 import { SOURCES } from './sources.js';
 import { makeSyncTools } from './sync.js';
-import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
+import { cacheGet, cachePut, refreshLater, STALE_TTL, CACHE_FORMAT } from './cache.js';
 import { chStoreKey, packChapter, unpackChapter, CH_STORE_TTL } from './chstore.js';
+// 下面三块是从本文件拆出去的（2026-12-08）：HTTP 层 / 鉴权 / 图片代理。
+// 拆开的原因不是「文件太长」本身，而是这三块各自有独立的失败模式，需要能单独验证。
+import { SOURCE_TIMEOUT, fetchT, mapLimit, json, html } from './http.js';
+import { makeSession, sessionCookie, authState, authThrottled, tokenEq, AUTH_FAIL_TTL } from './auth.js';
+import { imgPath, imgHeaders, proxyImage, probeImage } from './imgproxy.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -137,8 +142,8 @@ const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
  * 解析规则一改，缓存里的旧结果可能就解析不出来了。以前靠手改 v1/v2/v3，容易漏；
  * 这里把 RULES 的形态（正则、函数源码）算成短哈希拼进缓存键，规则一变自动失效。
  * 图片是内容寻址的，只跟 CACHE_FORMAT 走，不随规则刷新，免得每次改规则全量回源。
+ * CACHE_FORMAT 本身放在 cache.js：图片代理（imgproxy.js）的缓存键也要用它。
  */
-const CACHE_FORMAT = 3;
 let cacheTagPromise = null;
 
 function rulesShape(node, path, out) {
@@ -189,73 +194,6 @@ function badSrc(url) {
   );
 }
 
-/* ---------- 小工具 ---------- */
-
-/** 全站通用的安全响应头：不猜内容类型、不把地址（含令牌/图床地址）带给外站 */
-const SEC_HEADERS = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
-};
-
-/** 「图片直连」实验（阅读器里 ?direct=1 或设置面板切换）会让 <img src> 直接指到图床域名，
- *  CSP 必须放行，否则图片全被拦成空白——在浏览器里看起来就像「图床挂了」。
- *  白名单从 SOURCES.imgHosts 生成，不手写第二份：加源时漏同步这里，直连会静默失效。
- *  裸域和 *.子域各写一条：CSP 的通配符不覆盖裸域本身。 */
-const IMG_CSP_HOSTS = [
-  ...new Set(
-    Object.values(SOURCES).flatMap((s) =>
-      (s.imgHosts || []).flatMap((h) => ['https://' + h, 'https://*.' + h])
-    )
-  ),
-].join(' ');
-
-/** 页面专用 CSP：整站没有外链资源，全部收在本源内。
- *  style/script 需要 unsafe-inline（页面是单文件内联写法，暂无构建步骤）；
- *  img-src 额外放 blob:——书架分享图是 canvas.toBlob 出来的，预览必须用 blob URL，
- *  不然会被拦成空白图（blob: 只能由本站脚本创建，不引入外部来源）。
- *  另外放行各源图床（IMG_CSP_HOSTS），供「图片直连」实验用；默认线路仍走本站 /img。
- *  frame-ancestors/base-uri/form-action 收紧，防止被别站嵌框或改 base。 */
-const PAGE_CSP =
-  "default-src 'self'; " +
-  "img-src 'self' data: blob:" + (IMG_CSP_HOSTS ? ' ' + IMG_CSP_HOSTS : '') + "; " +
-  "style-src 'self' 'unsafe-inline'; " +
-  // Cloudflare 的 Web Analytics 由边缘自动注入一段 beacon 脚本，不放行就每次都在
-  // 控制台留一条红色 CSP 报错——读者看到只会以为站坏了，属于纯噪音。
-  "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; " +
-  "connect-src 'self' https://cloudflareinsights.com; " +
-  "manifest-src 'self'; " +
-  "frame-ancestors 'none'; " +
-  "base-uri 'none'; " +
-  "form-action 'self'";
-
-/* 上游请求超时：源站/图床卡住时，别把整个请求拖到 Workers 的 30 秒上限 */
-const SOURCE_TIMEOUT = 12000; // 目录 / 章节 / 更新榜
-// 聚合搜索：各源并发、各自超时，慢源不影响别的源返回。
-// 曾经是 8s，但漫画1234 在晚高峰会抖到 8~20s（首页甚至整分钟不回），
-// 8s 会把本来能成的请求砍掉，搜索直接一片红。放到 12s 与目录页一致，
-// 仍远低于 Workers 30s 的墙钟上限。
-const SEARCH_TIMEOUT = 12000;
-const IMAGE_TIMEOUT = 15000; // 图片（图床偶尔很慢，给宽一点）
-
-/** 带超时的 fetch。超时会抛 err.timeout = true，上层据此区分「超时」和「连不上」 */
-async function fetchT(url, init = {}, ms = SOURCE_TIMEOUT) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } catch (e) {
-    if (ctrl.signal.aborted) {
-      const err = new Error(`请求超时（${Math.round(ms / 1000)} 秒）`);
-      err.timeout = true;
-      err.detail = String((e && e.message) || e);
-      throw err;
-    }
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /* ---------- 服务端响应缓存（目录 / 章节） ----------
  * 读写和「过期后先给旧的、后台刷新」的判定都在 cache.js；这里只放各接口的 TTL。
  */
@@ -299,158 +237,6 @@ function chapterPayload(src, id, got, cacheState, extra) {
   // 别让浏览器按缓存这份 JSON：清单可能来自 KV，前端按需自己决定要不要 fresh
   out.headers.set('cache-control', 'no-store');
   return out;
-}
-
-/** 并发闸门：一次最多跑 n 个，其余排队。
- *  更新检查一轮要问 30 部，全放出去会同时拉起 30 个请求 + 30 份大页面文本（内存和正则 CPU 都是尖峰），
- *  源站看着也像被扫描。串行又太慢，所以取一个折中窗口。 */
-async function mapLimit(list, n, fn) {
-  const out = new Array(list.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(n, list.length) }, async () => {
-    while (next < list.length) {
-      const i = next++;
-      out[i] = await fn(list[i], i);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      // SW 用它判断缓存新不新：Date 头是运行时补的，缺了会误判成永远过期
-      'x-sw-time': String(Date.now()),
-      ...SEC_HEADERS,
-    },
-  });
-}
-
-function html(body, status = 200, extra = {}) {
-  return new Response(body, {
-    status,
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': PAGE_CSP,
-      ...SEC_HEADERS,
-      ...extra,
-    },
-  });
-}
-
-/* ---------- 鉴权 ----------
- * cookie 不再直接存令牌，而是「过期时间.HMAC 签名」的会话串：
- *   - 令牌只在 ?t= 首次解锁时出现一次，随后立刻 302 掉，地址栏/历史里不留
- *   - 换掉 SITE_TOKEN 等于让所有设备的会话立刻失效
- *   - cookie 里没有明文密码，单台设备泄露也只是这一条会话
- */
-const SESSION_TTL = 180 * 24 * 3600; // 秒
-// __Host- 前缀：浏览器强制要求 Secure + Path=/ 且不带 Domain，别的子域写不进同名 cookie。
-// 老版本用的是 mk=（没有前缀），authState 会把它换发成新的，登录状态不会丢。
-const COOKIE = '__Host-mk';
-const AUTH_FAIL_LIMIT = 40; // 同一 IP 每 10 分钟允许的失败次数
-const AUTH_FAIL_TTL = 600;
-
-let sessionKeyCache = null; // { token, promise }
-
-function sessionKey(env) {
-  const token = env.SITE_TOKEN || '';
-  if (!sessionKeyCache || sessionKeyCache.token !== token) {
-    const promise = crypto.subtle
-      .digest('SHA-256', new TextEncoder().encode('manga-session:' + token))
-      .then((raw) => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']));
-    sessionKeyCache = { token, promise };
-  }
-  return sessionKeyCache.promise;
-}
-
-const b64u = (buf) =>
-  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-
-async function makeSession(env) {
-  const exp = Date.now() + SESSION_TTL * 1000;
-  const sig = await crypto.subtle.sign('HMAC', await sessionKey(env), new TextEncoder().encode(String(exp)));
-  return `${exp}.${b64u(sig)}`;
-}
-
-async function sessionOk(env, value) {
-  const [exp, sig] = String(value || '').split('.');
-  if (!/^\d{10,}$/.test(exp) || !sig) return false;
-  if (Number(exp) < Date.now()) return false;
-  try {
-    return await crypto.subtle.verify('HMAC', await sessionKey(env), unb64u(sig), new TextEncoder().encode(exp));
-  } catch {
-    return false;
-  }
-}
-
-/** 令牌先各自哈希再逐字节比，避免按字符提前返回泄露前缀 */
-async function tokenEq(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
-  const enc = new TextEncoder();
-  const [ha, hb] = await Promise.all([
-    crypto.subtle.digest('SHA-256', enc.encode(a)),
-    crypto.subtle.digest('SHA-256', enc.encode(b)),
-  ]);
-  const va = new Uint8Array(ha);
-  const vb = new Uint8Array(hb);
-  let diff = 0;
-  for (let i = 0; i < va.length; i++) diff |= va[i] ^ vb[i];
-  return diff === 0;
-}
-
-function readCookie(request, name) {
-  const raw = request.headers.get('cookie') || '';
-  for (const part of raw.split(/;\s*/)) {
-    if (part.startsWith(name + '=')) return part.slice(name.length + 1);
-  }
-  return '';
-}
-
-/** 校验顺序：签名会话 → 老版本 cookie（自动换发）→ 首次 ?t= */
-async function authState(request, url, env) {
-  const cookie = readCookie(request, COOKIE);
-  if (cookie && (await sessionOk(env, cookie))) return { ok: true, upgrade: false };
-  // 老的 mk=（签名会话或更早的明文令牌）：还认，但这次响应里换发 __Host- 版本
-  const legacy = readCookie(request, 'mk');
-  if (legacy && (await sessionOk(env, legacy))) return { ok: true, upgrade: true };
-  if (env.SITE_TOKEN && (await tokenEq(cookie || legacy, env.SITE_TOKEN))) return { ok: true, upgrade: true };
-  const q = url.searchParams.get('t');
-  if (env.SITE_TOKEN && q && (await tokenEq(q, env.SITE_TOKEN))) return { ok: true, upgrade: true };
-  return { ok: false, upgrade: false };
-}
-
-const sessionCookie = (value) =>
-  `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL}`;
-
-/** 只对「鉴权失败」计数：正常浏览完全不受影响；同 IP 10 分钟失败太多次直接 429 */
-async function authThrottled(request) {
-  const ip = request.headers.get('cf-connecting-ip') || '';
-  if (!ip) return false;
-  const k = new Request(`https://manga-cache.internal/afail?v1&ip=${encodeURIComponent(ip)}`);
-  const hit = await caches.default.match(k);
-  let n = 0;
-  if (hit) {
-    try {
-      n = (await hit.json()).n || 0;
-    } catch {
-      n = 0;
-    }
-  }
-  if (n >= AUTH_FAIL_LIMIT) return true;
-  await caches.default.put(
-    k,
-    new Response(JSON.stringify({ n: n + 1 }), {
-      headers: { 'content-type': 'application/json', 'cache-control': `max-age=${AUTH_FAIL_TTL}` },
-    })
-  );
-  return false;
 }
 
 /* ---------- 源站请求 ---------- */
@@ -682,31 +468,6 @@ const parseSearch = (src, text) => parseSearchByRule(text, getRule(src));
 
 /* ---------- 图片代理 ---------- */
 
-// 图片地址统一走本地代理；带版本号是为了绕开浏览器里已缓存（immutable 一年）的旧错误图
-const IMG_VER = '2';
-const imgPath = (u) => '/img?u=' + encodeURIComponent(u) + '&v=' + IMG_VER;
-
-function hostAllowed(target, env) {
-  const list = (env.ALLOWED_IMG_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  for (const s of Object.values(SOURCES)) list.push(...s.imgHosts);
-  const host = target.hostname.toLowerCase();
-  return list.some((h) => host === h || host.endsWith('.' + h));
-}
-
-/** 图片 CDN 属于哪个源，就用那个源的 Referer（防盗链是逐站校验的）。
- *  返回空字符串表示「故意不带 Referer」，给以后可能出现的「带 Referer 反而给占位图」的图床留口子；
- *  ALLOWED_IMG_HOSTS 里那些不属于任何源的额外主机会落到这条兜底上。 */
-function refererFor(target, env) {
-  const host = target.hostname.toLowerCase();
-  for (const s of Object.values(SOURCES)) {
-    if (s.imgHosts.some((h) => host === h || host.endsWith('.' + h))) return s.referer ?? '';
-  }
-  return env.IMG_REFERER || '';
-}
-
-/** 图片缓存键版本：只跟缓存格式走，不随解析规则刷新（否则改一次规则全部图重下） */
-const IMG_CACHE_VER = `i${CACHE_FORMAT}`;
-
 /** 页面里的 __PSIG__ 换成当前解析指纹：前端据此判断「浏览器里那批目录缓存是不是上一版解析的」。
  *  页面每次都向服务端确认，所以它总能把最新指纹带到客户端，
  *  不用等 Service Worker 自己更新（实测浏览器要两次刷新才换新 SW）。
@@ -732,176 +493,13 @@ function pageTag() {
   return pageTagPromise;
 }
 
-/** 图片请求头：Referer 按源的策略给，空字符串表示故意不带（见 refererFor）。
- *  withRef=false 用于「带外站 Referer 反而被拒」的图床：去掉 Referer 重试一次。 */
-function imgHeaders(target, env, withRef = true) {
-  const headers = {
-    'user-agent': UA,
-    accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-    'accept-language': 'zh-CN,zh;q=0.9',
-  };
-  const ref = withRef ? refererFor(target, env) : '';
-  if (ref) headers.referer = ref;
-  return headers;
-}
-
-/* 图片探测：只问上游「现在什么情况」，不下载整图。
- * 边缘缓存命中就直接说命中——命中还黑，那是前端的事了，跟图床无关。 */
-async function probeImage(url, env) {
-  const raw = url.searchParams.get('u');
-  if (!raw) return json({ error: 'missing_u' }, 400);
-  let target;
-  try {
-    target = new URL(raw);
-  } catch {
-    return json({ error: 'bad_url' }, 400);
-  }
-  if (!/^https?:$/.test(target.protocol) || !hostAllowed(target, env)) {
-    return json({ error: 'host_not_allowed', host: target.hostname }, 403);
-  }
-
-  const keyUrl = new URL(target.toString());
-  keyUrl.searchParams.set('_cv', IMG_CACHE_VER);
-  const hit = await caches.default.match(new Request(keyUrl.toString()));
-  const edge = hit
-    ? { cached: true, bytes: Number(hit.headers.get('content-length')) || null }
-    : { cached: false };
-
-  const t0 = Date.now();
-  const out = { target: target.toString(), edge, via: 'HEAD', status: 0, type: '', ms: 0 };
-  try {
-    let res = await fetchT(target.toString(), { method: 'HEAD', headers: imgHeaders(target, env) }, 8000);
-    // 有些图床不认 HEAD（405/501），退一步只取第一个字节，靠 Range 拿响应头
-    if (res.status === 405 || res.status === 501) {
-      out.via = 'range';
-      res = await fetchT(
-        target.toString(),
-        { headers: { ...imgHeaders(target, env), range: 'bytes=0-0' } },
-        8000
-      );
-    }
-    out.status = res.status;
-    out.type = res.headers.get('content-type') || '';
-    out.ms = Date.now() - t0;
-    out.final = res.url && res.url !== target.toString() ? res.url : undefined;
-    out.hotlink = out.final ? /\/link\/link\.webp$/i.test(new URL(out.final).pathname) : false;
-  } catch (e) {
-    out.ms = Date.now() - t0;
-    out.error = e.timeout ? '超时（8 秒内上游没回响应头）' : String((e && e.message) || e);
-  }
-  return json(out);
-}
-
-async function proxyImage(url, request, env, ctx) {
-  const raw = url.searchParams.get('u');
-  if (!raw) return json({ error: 'missing_u' }, 400);
-
-  let target;
-  try {
-    target = new URL(raw);
-  } catch {
-    return json({ error: 'bad_url' }, 400);
-  }
-  // 两个源的图床都有 http 的老图；浏览器看到的是本站的 https 地址，不会混用内容
-  if (!/^https?:$/.test(target.protocol) || !hostAllowed(target, env)) {
-    return json({ error: 'host_not_allowed', host: target.hostname }, 403);
-  }
-  // 只允许默认端口（80/443）：别让人拿这台 Worker 去戳别人主机上的其它服务
-  if (target.port && target.port !== '80' && target.port !== '443') {
-    return json({ error: 'bad_port', host: target.hostname, port: target.port }, 400);
-  }
-
-  // 缓存键用「规范化后的图片地址」，避免别人用不同 query 打穿缓存
-  const keyUrl = new URL(target.toString());
-  keyUrl.searchParams.set('_cv', IMG_CACHE_VER);
-  const cacheKey = new Request(keyUrl.toString(), { method: 'GET' });
-  const cache = caches.default;
-
-  const hit = await cache.match(cacheKey);
-  if (hit) {
-    const r = new Response(hit.body, hit);
-    r.headers.set('x-cache', 'HIT');
-    return r;
-  }
-
-  const IMG_TYPE_OK =
-    /^image\/(?:jpeg|pjpeg|png|webp|gif|avif|apng|bmp|x-icon|vnd\.microsoft\.icon)\b/i;
-
-  /** 判断这次取回来的东西能不能当图用：能用给 {res,ctype}，不能用给 {bad} */
-  const judge = (res) => {
-    if (!res.ok) {
-      return { bad: { error: 'upstream_failed', status: res.status, url: target.toString() } };
-    }
-    // 防盗链占位图：图床 301 到 /link/link.webp 时返回的是「请到本网站阅读」广告图，
-    // 不能当漫画页发给前端，宁可报错让阅读器显示「这页没取到」
-    if (res.url && /\/link\/link\.webp$/i.test(new URL(res.url).pathname)) {
-      return { bad: { error: 'hotlink_placeholder', hint: '图床对外站只返回占位图', url: target.toString() } };
-    }
-    // 图床偶尔会把错误页（HTML）当图片返回；本站是独立域名，直接拒掉，别让它以同源内容落进浏览器。
-    // 只认位图后缀的类型：SVG 能带脚本，一旦以同源 image/svg+xml 返回就成了 XSS 口子，必须排除。
-    // 部分 CDN 对 webp 只给 application/octet-stream，这种要放行。
-    const ctype = res.headers.get('content-type') || '';
-    const typeOk = !ctype || IMG_TYPE_OK.test(ctype) || /^application\/octet-stream$/i.test(ctype);
-    if (!typeOk) {
-      return {
-        bad: {
-          error: 'not_image',
-          hint: '图床返回的不是位图（SVG/HTML 一律拒收）',
-          type: ctype,
-          url: target.toString(),
-        },
-      };
-    }
-    return { res, ctype };
-  };
-
-  // 图床校验 Referer（裸请求 403），请求头由 imgHeaders 按源给
-  const sentRef = refererFor(target, env);
-  let got;
-  try {
-    got = judge(await fetchT(target.toString(), { headers: imgHeaders(target, env) }, IMAGE_TIMEOUT));
-  } catch (e) {
-    return json(
-      { error: e && e.timeout ? 'upstream_timeout' : 'upstream_failed', hint: '图床没有响应', url: target.toString() },
-      502
-    );
-  }
-
-  /* 也有的图床反过来：带外站 Referer 就给 403/占位图，空 Referer 才给真图（包子系的 CDN 就是这脾气）。
-   * 只在「明显和 Referer 相关」的失败上重试一次；超时和 5xx 不重试——那两类重试也白搭，只是多等一轮。 */
-  const refRelated = (b) =>
-    b &&
-    (b.error === 'hotlink_placeholder' ||
-      b.error === 'not_image' ||
-      (b.error === 'upstream_failed' && (b.status === 401 || b.status === 403)));
-  if (got.bad && sentRef && refRelated(got.bad)) {
-    try {
-      got = judge(await fetchT(target.toString(), { headers: imgHeaders(target, env, false) }, IMAGE_TIMEOUT));
-    } catch {
-      /* 第二次还不行，就按第一次的失败原因回前端 */
-    }
-  }
-  if (got.bad) return json(got.bad, 502);
-
-  const upstream = got.res;
-  const ctype = got.ctype;
-
-  // 图片名是内容哈希，永不变 → 可以长缓存
-  const res = new Response(upstream.body, {
-    status: 200,
-    headers: {
-      'content-type': ctype || 'application/octet-stream',
-      'cache-control': 'public, max-age=31536000, immutable',
-      ...SEC_HEADERS,
-      'x-cache': 'MISS',
-    },
-  });
-
-  if (ctx && ctx.waitUntil) ctx.waitUntil(cache.put(cacheKey, res.clone()));
-  return res;
-}
-
 /* ---------- 搜索 ---------- */
+
+// 聚合搜索：各源并发、各自超时，慢源不影响别的源返回。
+// 曾经是 8s，但漫画1234 在晚高峰会抖到 8~20s（首页甚至整分钟不回），
+// 8s 会把本来能成的请求砍掉，搜索直接一片红。放到 12s 与目录页一致，
+// 仍远低于 Workers 30s 的墙钟上限。
+const SEARCH_TIMEOUT = 12000;
 
 /** 搜索请求：普通源是 GET；规则里写了 searchInit 的用它的方法和参数（如 POST + 移动端 UA） */
 async function searchFetch(src, q) {
