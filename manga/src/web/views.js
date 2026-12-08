@@ -12,6 +12,8 @@ import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { openShareImage } from './share.js';
 import { openBackup } from './backup.js';
 import { openSwitch } from './comic.js';
+// 粘地址认源：按清单里的 urlMatch 逐个试，逻辑在 addr.js（可单测）
+import { parseTarget } from './addr.js';
 
   function viewHome(q) {
     const searching = !!q;
@@ -462,27 +464,6 @@ import { openSwitch } from './comic.js';
     }
     save(LS.rfeed, { ts: data.ts, items: data.items, groups: data.groups });
     paint(data);
-  }
-
-  /** 从输入里认出「这是某部漫画」：按域名判断源，取不出就返回 null（当关键词搜） */
-  function parseTarget(v) {
-    const s = String(v).trim();
-    let m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
-    if (m) return { src: 'wmh1234', id: m[1] };
-    // W漫画的 id 也是纯数字，必须按域名先认
-    m = s.match(/wmanhua\.com\/comic\/(\d+)/i);
-    if (m) return { src: 'wmanhua', id: m[1] };
-    // 包子系（kukuc / 各种 baozimh 换皮）：源已下线，但地址还必须认出来，
-    // 否则粘进来会被下面的通用规则截成 id 去搜，蹦出一堆不相干的结果。
-    m = s.match(/(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i);
-    if (m) return { src: 'kukuc', id: m[1] };
-    // 别的站的 /comic/ 地址不猜源：各源 ID 体系互不相通，猜错会打开另一本书。
-    // 返回 src:'' 让调用方给出「这个源不支持」的明确提示，而不是拿 id 去搜出一堆不相干结果。
-    m = s.match(/\/comic\/([A-Za-z0-9]+)/i);
-    if (m) return { src: '', id: m[1] };
-    // 只有长得像 ID 的才当 ID；漫画名里基本不会只有字母数字
-    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: '', id: s };
-    return null;
   }
 
 export { viewHome, viewUpdates, openLatest, parseTarget };

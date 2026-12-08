@@ -24,7 +24,7 @@ import PAGE from './page.html';
 import SW from './sw.txt';
 // iOS 加到主屏用的是 PNG（不认 SVG），这张是从 ICON 那张 SVG 渲染出来的 180×180
 import ICON180 from './icon-180.png';
-import { RULES, escapeRe, unesc, pick, parseSearchByRule, parseWmanhuaChapters } from './rules.js';
+import { RULES, escapeRe, unesc, pick, parseSearchByRule } from './rules.js';
 // UA 放在共享模块里：规则文件（rules.js）里的钩子也可能要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
@@ -476,23 +476,32 @@ function parseComicByRule(text, rule, opts = {}) {
   };
 }
 
-const parseComic = (src, text, id) => parseComicByRule(text, getRule(src), { comicId: id });
+const parseComic = (src, text, id) => {
+  const rule = getRule(src);
+  // 目录要二次接口的源由规则自己声明：有 paths.chaptersApi 就走 API，否则同步正则
+  if (rule && rule.paths && rule.paths.chaptersApi) return parseComicViaApi(src, rule, text, id);
+  return parseComicByRule(text, rule, { comicId: id });
+};
 
 /**
- * W漫画的目录：详情页只嵌了最新 12 话，全量要再 POST 一次 /comic/<id>（返回 JSON）。
- * 接口失败就整条失败，**不降级成那 12 条**——否则用户会以为这本书只有 12 话，
- * 比报错更糟。标题/作者/封面仍然从详情页取。
+ * 目录需要二次接口的源（规则里声明了 paths.chaptersApi + comic.parseApi）。
+ *
+ * 以前这里写死 `kind === 'wmanhua'`，等于「加一个这类源就得回来改 index.js」。
+ * 现在由规则自己声明，加源只动 sources.js + rules.js。
+ *
+ * 接口失败就整条失败，**不降级成详情页里那几条**——否则用户会以为这本书只有
+ * 几条目录，比报错更糟。标题/作者/封面仍然从详情页取。
  */
-async function parseWmanhuaComic(src, text, id) {
-  const rule = getRule(src);
-  const res = await fetchSourceSafe(src, rule.paths.chaptersApi(id), { method: 'POST' });
+async function parseComicViaApi(src, rule, text, id) {
+  const method = rule.comic.apiMethod || 'POST';
+  const res = await fetchSourceSafe(src, rule.paths.chaptersApi(id), { method });
   if (!res.ok) {
     const err = new Error(`章节接口 HTTP ${res.status}`);
     err.fail = sourceFailure(src, res.status);
     throw err;
   }
-  const got = parseWmanhuaChapters(await res.text());
-  // 详情页只用来取标题/作者/封面，chapters 传 null 免得白解析那 12 条
+  const got = rule.comic.parseApi(await res.text());
+  // 详情页只用来取标题/作者/封面，chapters 传 null 免得白解析页面里那几条
   const meta = parseComicByRule(text, { ...rule, comic: { ...rule.comic, chapters: null } }, { comicId: id });
   const chapters = got.chapters;
   return {
@@ -504,6 +513,7 @@ async function parseWmanhuaComic(src, text, id) {
     latest: chapters.length ? chapters[chapters.length - 1].name : meta.latest,
   };
 }
+
 
 const parseSearch = (src, text) => parseSearchByRule(text, getRule(src));
 
@@ -1368,8 +1378,8 @@ export default {
           const text = await res.text();
           let data;
           try {
-            // W漫画的章节表不在详情页里，要再调一次接口（其它源都是同步正则）
-            data = src.kind === 'wmanhua' ? await parseWmanhuaComic(src, text, id) : parseComic(src, text, id);
+            // 目录走页面正则还是二次接口，由规则声明（见 parseComic），这里不再按源分叉
+            data = await parseComic(src, text, id);
           } catch (e) {
             if (e && e.fail) {
               await markHealth(src, 'comic', e.fail.error, e.message);

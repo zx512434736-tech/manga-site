@@ -370,7 +370,8 @@ npm run deploy  # = build + check + test + wrangler deploy
 | `share.js` | Canvas 书架分享图 |
 | `backup.js` | 导出 / 导入 JSON、备份弹层 |
 | `nav.js` | 页头、底部 Tab、导航绑定 |
-| `views.js` | 书架页、搜索页、更新榜、地址识别 |
+| `addr.js` | 粘地址认源：按源清单里的 `urlMatch` 逐个试，纯函数、可单测（`test/addr.test.mjs`） |
+| `views.js` | 书架页、搜索页、更新榜（地址识别已挪去 `addr.js`） |
 | `comic.js` | 目录页、章节格子、换源 |
 | `imgline.js` | 图片线路（站内代理 / 直连图床）开关、`upstreamOf` / `canonical` / `imgSrc`、`?direct=` 一次性参数 |
 | `reader.js` | 取章节、预取、阅读器（640 行，最大的一块） |
@@ -763,3 +764,58 @@ Tab 首尾双向绕回、点遮罩关闭、Esc 关闭后焦点回到「换个源
 
 **踩的坑**：走查脚本一开始直接打开 `/#/c/...` 而没先走 `?t=devtoken`，拿到的是解锁页，
 于是「弹层打不开、焦点在一个没有 id 的输入框上」看起来像严重 bug，其实是测试没解锁。
+
+---
+
+## 十六、源做成可插拔（2026-12-09）
+
+### 起点
+
+想加第三个源，实际要动四个文件：`sources.js` 加元数据、`rules.js` 写规则、
+`index.js` 里还有一句 `src.kind === 'wmanhua' ? parseWmanhuaComic(...) : parseComic(...)`、
+`src/web/views.js` 的 `parseTarget` 又手写了一串按域名判断源的正则。
+前两处是数据、后两处是代码——等于「加一个同类源就得回来改业务逻辑」，也就是没插拔。
+
+### 改了四处
+
+| 文件 | 改动 |
+|---|---|
+| `src/sources.js` | 新增 `urlMatch`（粘地址认源的正则，第 1 组是作品 id）。加源不再需要动前端代码 |
+| `src/web/addr.js`（新） | `parseTarget` 从 `views.js` 挪出来，改成按源清单逐个试 `urlMatch`。纯函数、零 DOM 依赖，所以能单测 |
+| `src/index.js` | 删掉 `kind === 'wmanhua'` 分支；`parseWmanhuaComic` 泛化成 `parseComicViaApi(src, rule, text, id)`，由 `rule.paths.chaptersApi` + `rule.comic.parseApi` 驱动。`parseComic` 只做一次判断：有钩子走接口，没有走页面正则 |
+| `tools/check-sources.mjs` | 多两条断言：缺 `urlMatch` 直接 FAIL；`chaptersApi` 和 `parseApi` 必须成对出现（只写一半运行时会 `TypeError`） |
+
+`test/addr.test.mjs` 6 条，其中最后一条是这次的核心保证：
+
+```js
+for (const [key, src] of Object.entries(SOURCES)) {
+  const url = src.origin + rule.paths.comic('12345');
+  assert.deepEqual(parseTarget(url), { src: key, id: '12345' });
+}
+```
+
+**新源如果 `urlMatch` 写错，这条会直接红**，不用等用户粘地址才发现。
+
+### 现在加一个源要做的三件事
+
+1. `src/sources.js` 加一条：`key` / `label` / `kind` / `origin` / `referer` / `imgHosts` /
+   `urlMatch` / `readable` / `searchable`。
+2. `src/rules.js` 加一套：`paths`（comic / chapter / search / recent）+
+   `comic`（title / author / cover / chapters / pageOrder / latest）+ `chapter.images`。
+3. 只有两种情况要额外写代码：
+   - **目录要二次接口**（详情页只嵌一截）→ 加 `paths.chaptersApi` + `comic.parseApi`，不用改 `index.js`
+   - **话号带季/卷**（第二季又从第 1 话数）→ `chapters.js` 加一个 numberer
+
+验的顺序：`npm run probe <站点地址>`（准入体检，六条判据）→ `npm run capture -- <key>`
+（抓快照 + 算基线）→ `npm run rules`（回归）→ `npm run check` → `npm test`。
+
+### 验证
+
+构建 + `npm run check`（规则快照 13 项）+ `npm test` **142/142** + `npm run types` 全过；
+本地起 dev 实跑两条目录路径，行为与重构前一致：
+
+```
+wmh1234 50947 → 边境伯家的十阶恶少  36 话（页面正则）
+wmanhua 5971  → 海贼王              405 话 / raw 444（二次接口）
+章节 1057671  → 16 张图；搜索「海贼王」→ 13 条 / 过滤 7 / 2 组
+```

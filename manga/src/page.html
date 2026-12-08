@@ -598,6 +598,7 @@
       origin: "https://m.wmh1234.com",
       referer: "https://m.wmh1234.com/",
       imgHosts: ["wmh1234.wszwhg.net"],
+      urlMatch: /wmh1234\.com\/comic\/(\d+)(?:\.html)?/i,
       readable: true,
       searchable: true
     },
@@ -608,6 +609,7 @@
       origin: "https://www.wmanhua.com",
       referer: "https://www.wmanhua.com/",
       imgHosts: ["wmanhua.com"],
+      urlMatch: /wmanhua\.com\/comic\/(\d+)/i,
       readable: true,
       searchable: true
     }
@@ -2121,6 +2123,26 @@
     location.hash = "#/c/" + newSrc + "/" + newId;
   }
 
+  // src/web/addr.js
+  var RETIRED = /(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i;
+  function parseTarget(v) {
+    const s = String(v == null ? "" : v).trim();
+    if (!s) return null;
+    for (const key of Object.keys(SOURCES)) {
+      const src = SOURCES[key];
+      const re = src && src.urlMatch;
+      if (!re) continue;
+      const m = s.match(re);
+      if (m && m[1]) return { src: key, id: m[1] };
+    }
+    const retired = s.match(RETIRED);
+    if (retired) return { src: "kukuc", id: retired[1] };
+    const generic = s.match(/\/comic\/([A-Za-z0-9]+)/i);
+    if (generic) return { src: "", id: generic[1] };
+    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: "", id: s };
+    return null;
+  }
+
   // src/web/views.js
   function viewHome(q) {
     const searching = !!q;
@@ -2490,19 +2512,6 @@
     }
     save(LS.rfeed, { ts: data.ts, items: data.items, groups: data.groups });
     paint(data);
-  }
-  function parseTarget(v) {
-    const s = String(v).trim();
-    let m = s.match(/wmh1234\.com\/comic\/(\d+)\.html/i);
-    if (m) return { src: "wmh1234", id: m[1] };
-    m = s.match(/wmanhua\.com\/comic\/(\d+)/i);
-    if (m) return { src: "wmanhua", id: m[1] };
-    m = s.match(/(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i);
-    if (m) return { src: "kukuc", id: m[1] };
-    m = s.match(/\/comic\/([A-Za-z0-9]+)/i);
-    if (m) return { src: "", id: m[1] };
-    if (/^[A-Za-z0-9]{8,20}$/.test(s)) return { src: "", id: s };
-    return null;
   }
 
   // src/web/sync.js

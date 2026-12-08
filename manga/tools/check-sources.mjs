@@ -50,6 +50,8 @@ for (const [key, s] of Object.entries(SOURCES)) {
   if (!/^https:\/\/[^/]+/.test(String(s.origin || ''))) problems.push(`origin 不是 https 地址（${s.origin}）`);
   if (typeof s.referer !== 'string') problems.push('缺 referer（不需要就写空串）');
   if (!Array.isArray(s.imgHosts) || !s.imgHosts.length) problems.push('imgHosts 为空，图片代理会全部拒掉');
+  // 粘地址认源只按这张表逐个试，没填的源粘进来会被当关键词搜（搜出一堆不相干结果）
+  if (!(s.urlMatch instanceof RegExp)) problems.push('缺 urlMatch（粘地址认源的正则）');
 
   const rule = RULES[s.kind] || RULES[s.key];
   if (!rule) {
@@ -62,6 +64,11 @@ for (const [key, s] of Object.entries(SOURCES)) {
     if (typeof paths.chapter !== 'function') problems.push('规则缺 paths.chapter');
     if (s.searchable && typeof paths.search !== 'function') problems.push('声明可搜索但规则缺 paths.search');
     if (!rule.comic || !rule.comic.title) problems.push('规则缺 comic.title');
+    // 目录要二次接口的源：钩子成对出现，只写一半会在运行时抛 TypeError
+    const hasApi = typeof paths.chaptersApi === 'function';
+    const hasHook = typeof rule.comic.parseApi === 'function';
+    if (hasApi && !hasHook) problems.push('声明了 paths.chaptersApi 但缺 comic.parseApi 钩子');
+    if (hasHook && !hasApi) problems.push('写了 comic.parseApi 钩子但没有 paths.chaptersApi，钩子不会被调用');
     const ch = rule.chapter || {};
     if (!ch.images && !ch.params) problems.push('规则缺 chapter.images / chapter.params，取图时会直接报错');
   }

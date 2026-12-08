@@ -13,6 +13,9 @@
  *   origin     站点根地址
  *   referer    取页/取图时带的 Referer（防盗链是逐站校验的）
  *   imgHosts   图床域名，后缀匹配；图片代理只放行这里列的（外加 ALLOWED_IMG_HOSTS）
+ *   urlMatch   从粘贴的地址里认出这个源的正则，第 1 组是作品 id。
+ *              加源时务必填——前端「粘地址进书架」只按这张表逐个试，
+ *              没填的源粘进来会被当成关键词去搜，搜出一堆不相干的结果。
  *   readable   章节图拿得到，可以在本站读
  *   searchable 参与全源聚合搜索
  *   noFeed     不进「最近更新」榜（没有更新页或连不上时用）
@@ -42,6 +45,7 @@ export const SOURCES = {
     origin: 'https://m.wmh1234.com',
     referer: 'https://m.wmh1234.com/',
     imgHosts: ['wmh1234.wszwhg.net'],
+    urlMatch: /wmh1234\.com\/comic\/(\d+)(?:\.html)?/i,
     readable: true,
     searchable: true,
   },
@@ -53,6 +57,7 @@ export const SOURCES = {
     origin: 'https://www.wmanhua.com',
     referer: 'https://www.wmanhua.com/',
     imgHosts: ['wmanhua.com'],
+    urlMatch: /wmanhua\.com\/comic\/(\d+)/i,
     readable: true,
     searchable: true,
   },

@@ -132,11 +132,15 @@ export const RULES = {
       // 封面不在 <img> 上，是 style="background-image:url('…/mh/<hash>/cover.webp')"
       cover: /background-image:url\('(https?:\/\/image\d*\.wmanhua\.com\/mh\/[a-f0-9]+\/cover\.(?:webp|jpg|jpeg|png))'\)/,
       // 页面上嵌的这 12 条只是最新一截，用来确认目录区还在；
-      // 真正给阅读器的章节由 index.js 的 parseWmanhuaComic 用 chaptersApi 覆盖
+      // 真正给阅读器的章节由下面 parseApi 的结果覆盖（index.js 的 parseComicViaApi）
       chapters: (ctx) =>
         new RegExp(`<a href="/chapter/${escapeRe(ctx.comicId)}-(\\d+)\\.html">([^<]*)</a>`, 'g'),
       pageOrder: 'desc',
       numberer: 'wmhNo',
+      /* 有了 paths.chaptersApi 就必须给 parseApi：index.js 用它把接口原文解析成
+       * { chapters, count }。加同类源只需要写这条钩子，不用动 index.js。 */
+      parseApi: parseWmanhuaChapters,
+      apiMethod: 'POST',
     },
     chapter: {
       // 页面 <title> 是「作品名 章节名 - W漫画」，titleFromDoc 会截到第一段
