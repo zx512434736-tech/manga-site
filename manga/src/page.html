@@ -2510,8 +2510,11 @@
         s.tries += 1;
         s.kind = extra && extra.via || kind;
         if (!s.firstSrcAt) s.firstSrcAt = performance.now();
+        if (kind === "src" || kind === "retry") s.domAt = performance.now();
       } else if (kind === "err") {
         s.errAt = performance.now();
+      } else if (kind === "ok") {
+        s.okAt = performance.now();
       }
       if (panel) queueRedraw();
     }
@@ -2524,6 +2527,14 @@
       const w = wraps()[i];
       return w ? w.querySelector("img") : null;
     }
+    function loadMs(i) {
+      const s = st.get(i);
+      if (!s) return 0;
+      const from = s.domAt || s.firstSrcAt;
+      if (!from || !s.okAt) return 0;
+      return Math.max(0, Math.round(s.okAt - from));
+    }
+    const opaqueTiming = (t) => !!t && !t.cached && t.size === 0 && t.body === 0 && t.queue === 0 && t.ttfb === 0 && t.transfer === 0;
     function stateOf(i) {
       const w = wraps()[i];
       const im = imgAt(i);
@@ -2569,19 +2580,31 @@
     const lineText = () => imgLine() === DIRECT ? "直连" : "代理";
     function verdict() {
       const ts = [];
+      const est = [];
       let inflight = 0;
       for (let i = 0; i < wraps().length; i++) {
         const im = imgAt(i);
         if (!im) continue;
         if (im.getAttribute("src") && !(im.complete && im.naturalWidth > 0)) inflight++;
         const t = timingOf(im.src);
-        if (t && !t.cached) ts.push(t);
+        if (!t || t.cached) continue;
+        if (opaqueTiming(t)) {
+          const ms = loadMs(i);
+          if (ms > 0) est.push(ms);
+          continue;
+        }
+        ts.push(t);
       }
-      if (!ts.length) return "还没有完成的网络请求（全是缓存或还没开始）";
-      const med = (k) => {
-        const v = ts.map((t) => t[k] || 0).sort((a, b) => a - b);
+      if (!ts.length && !est.length) return "还没有完成的网络请求（全是缓存或还没开始）";
+      const medOf = (arr) => {
+        const v = arr.slice().sort((a, b) => a - b);
         return v[Math.floor(v.length / 2)] || 0;
       };
+      if (!ts.length) {
+        const m = medOf(est);
+        return "跨域图床无分段耗时 · 估算 " + est.length + " 张 · src→出图中位 " + fmt(m) + (m > 2e3 ? "（偏慢）" : "");
+      }
+      const med = (k) => medOf(ts.map((t) => t[k] || 0));
       const q = med("queue");
       const ttfb = med("ttfb");
       const tr = med("transfer");
@@ -2595,7 +2618,9 @@
         out.push("传输 " + fmt(tr) + " / " + kb(bytes) + (sp ? " ≈ " + sp + "K/s" : ""));
       }
       if (protos.some((p) => p.indexOf("http/1") === 0)) out.push("走 HTTP/1.1（同域最多 6 并发）");
-      if (!out.length) return "各段都正常 · 样本 " + ts.length + " 张 · 中位 " + fmt(med("ms"));
+      if (!out.length) {
+        return "各段都正常 · 样本 " + ts.length + " 张 · 中位 " + fmt(med("ms")) + (est.length ? " · 另 " + est.length + " 张跨域估算" : "");
+      }
       return "慢在 → " + out.join(" · ");
     }
     function kb(n) {
@@ -2647,6 +2672,8 @@
         tail = "两次都失败" + httpTxt + " · 点这一页可以手动重试";
       } else if (s.code === "retry") {
         tail = "取图失败" + httpTxt + " · 1.2 秒后自动重试一次";
+      } else if (rt && opaqueTiming(rt)) {
+        tail = "加载 " + fmt(loadMs(i)) + "（跨域无分段耗时，按 src→出图估算）";
       } else if (rt) {
         tail = rt.cached ? "命中本地缓存 · " + kb(rt.body) : "排队 " + fmt(rt.queue) + " · 首字节 " + fmt(rt.ttfb) + " · 传输 " + fmt(rt.transfer) + " · " + (rt.proto || "?") + " · " + kb(rt.size) + (rt.status && rt.status !== 200 ? " · HTTP " + rt.status : "");
       } else if (s.code === "wait") {
@@ -2721,6 +2748,8 @@
           n: i + 1,
           state: s.text,
           waitedMs: Math.round(waitMs(i)),
+          // src→出图的实测耗时：跨域直连时 timing 全是 0，这一项才是真数据
+          loadMs: loadMs(i),
           tries: (st.get(i) || {}).tries || 0,
           via: (st.get(i) || {}).kind || null,
           timing: timingOf(src),
@@ -3607,6 +3636,7 @@
     }
     runtime.cleanup = () => {
       stopped = true;
+      dbg.close();
       persist();
       prefetchTimers.forEach(clearTimeout);
       if (io) io.disconnect();

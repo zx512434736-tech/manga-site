@@ -45,8 +45,13 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       s.tries += 1;
       s.kind = (extra && extra.via) || kind;
       if (!s.firstSrcAt) s.firstSrcAt = performance.now();
+      // 真正填进 DOM 的 <img> 的时刻（预取不算）：算「填 src→出图」要从这里起
+      if (kind === 'src' || kind === 'retry') s.domAt = performance.now();
     } else if (kind === 'err') {
       s.errAt = performance.now();
+    } else if (kind === 'ok') {
+      // 出图时刻：跨域图床拿不到 Resource Timing 分段时，用它算 src→出图的真实耗时
+      s.okAt = performance.now();
     }
     if (panel) queueRedraw();
   }
@@ -62,6 +67,23 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
     const w = wraps()[i];
     return w ? w.querySelector('img') : null;
   }
+
+  /** 这一页从填 src 到真正出图用了多久（毫秒）；没出图返回 0。
+   *  同源 /img 有完整分段耗时，跨域直连只能靠它兜底。 */
+  function loadMs(i) {
+    const s = st.get(i);
+    if (!s) return 0;
+    const from = s.domAt || s.firstSrcAt; // 预取可能早于进 DOM，那段时间不算读者等待
+    if (!from || !s.okAt) return 0;
+    return Math.max(0, Math.round(s.okAt - from));
+  }
+
+  /** 跨域且图床没给 Timing-Allow-Origin 时，浏览器只留下一个总时长，
+   *  排队/首字节/传输/字节数全被置 0。这种条目不能当分段耗时用——否则会报出
+   *  「排队 0ms · 传输 0ms」或者把所有 0 平均成「中位 0ms」的假结论。 */
+  const opaqueTiming = (t) =>
+    !!t && !t.cached && t.size === 0 && t.body === 0 &&
+    t.queue === 0 && t.ttfb === 0 && t.transfer === 0;
 
   /** 一页的判定 + 依据 */
   function stateOf(i) {
@@ -124,20 +146,35 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
 
   /** 一句话结论。读者不该对着一堆数字自己推——说不出「慢在哪」就等于没测。 */
   function verdict() {
-    const ts = [];
+    const ts = [];     // 同源 /img 才有分段耗时
+    const est = [];    // 跨域直连只有 src→出图的实测耗时
     let inflight = 0;
     for (let i = 0; i < wraps().length; i++) {
       const im = imgAt(i);
       if (!im) continue;
       if (im.getAttribute('src') && !(im.complete && im.naturalWidth > 0)) inflight++;
       const t = timingOf(im.src);
-      if (t && !t.cached) ts.push(t);
+      if (!t || t.cached) continue;
+      if (opaqueTiming(t)) {
+        const ms = loadMs(i);
+        if (ms > 0) est.push(ms);
+        continue;
+      }
+      ts.push(t);
     }
-    if (!ts.length) return '还没有完成的网络请求（全是缓存或还没开始）';
-    const med = (k) => {
-      const v = ts.map((t) => t[k] || 0).sort((a, b) => a - b);
+    if (!ts.length && !est.length) return '还没有完成的网络请求（全是缓存或还没开始）';
+    const medOf = (arr) => {
+      const v = arr.slice().sort((a, b) => a - b);
       return v[Math.floor(v.length / 2)] || 0;
     };
+    /* 直连图床跨域又不带 Timing-Allow-Origin，分段耗时全为 0——照直算会得出
+     * 「直连 0ms」的假结论。这种情况只报 src→出图的实测中位，并明确标「估算」。 */
+    if (!ts.length) {
+      const m = medOf(est);
+      return '跨域图床无分段耗时 · 估算 ' + est.length + ' 张 · src→出图中位 ' + fmt(m) +
+        (m > 2000 ? '（偏慢）' : '');
+    }
+    const med = (k) => medOf(ts.map((t) => t[k] || 0));
     const q = med('queue');
     const ttfb = med('ttfb');
     const tr = med('transfer');
@@ -151,7 +188,10 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       out.push('传输 ' + fmt(tr) + ' / ' + kb(bytes) + (sp ? ' ≈ ' + sp + 'K/s' : ''));
     }
     if (protos.some((p) => p.indexOf('http/1') === 0)) out.push('走 HTTP/1.1（同域最多 6 并发）');
-    if (!out.length) return '各段都正常 · 样本 ' + ts.length + ' 张 · 中位 ' + fmt(med('ms'));
+    if (!out.length) {
+      return '各段都正常 · 样本 ' + ts.length + ' 张 · 中位 ' + fmt(med('ms')) +
+        (est.length ? ' · 另 ' + est.length + ' 张跨域估算' : '');
+    }
     return '慢在 → ' + out.join(' · ');
   }
 
@@ -213,6 +253,8 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
       tail = '两次都失败' + httpTxt + ' · 点这一页可以手动重试';
     } else if (s.code === 'retry') {
       tail = '取图失败' + httpTxt + ' · 1.2 秒后自动重试一次';
+    } else if (rt && opaqueTiming(rt)) {
+      tail = '加载 ' + fmt(loadMs(i)) + '（跨域无分段耗时，按 src→出图估算）';
     } else if (rt) {
       tail = rt.cached
         ? '命中本地缓存 · ' + kb(rt.body)
@@ -323,6 +365,8 @@ export function createReaderDebug({ images, wraps, netType, ahead, chapter }) {
         n: i + 1,
         state: s.text,
         waitedMs: Math.round(waitMs(i)),
+        // src→出图的实测耗时：跨域直连时 timing 全是 0，这一项才是真数据
+        loadMs: loadMs(i),
         tries: (st.get(i) || {}).tries || 0,
         via: (st.get(i) || {}).kind || null,
         timing: timingOf(src),

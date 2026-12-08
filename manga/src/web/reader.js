@@ -900,6 +900,7 @@ import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline
 
     runtime.cleanup = () => {
       stopped = true;
+      dbg.close(); // 面板挂在 body 上，翻章不清掉会叠出第二个
       persist();
       prefetchTimers.forEach(clearTimeout);
       if (io) io.disconnect();
