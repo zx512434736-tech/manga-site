@@ -174,12 +174,14 @@ function cacheTag() {
 const getRule = (src) => RULES[src.kind] || RULES[src.key] || RULES[DEFAULT_SRC];
 const pathsOf = (src) => getRule(src).paths || RULES[DEFAULT_SRC].paths;
 
-/** 取 src 参数：没写就用默认源；写了但不认识返回 null。
- *  以前打错一个字（?src=msdd）会静默返回漫士多的数据，看着像"搜到了"，很难发现。 */
+/** 取 src 参数：没写返回 null（由调用方决定怎么处理），写了但不认识也返回 null。
+ *  以前打错一个字（?src=msdd）会静默返回漫士多的数据，看着像"搜到了"，很难发现。
+ *  注意别再退回 SOURCES[DEFAULT_SRC]：DEFAULT_SRC 是同步文档用的占位符 'unknown'，
+ *  它不在 SOURCES 里，退回去拿到的是 undefined —— 那样"没写 src"和"写错 src"
+ *  就分不出来了，未知路径会被一起判成 bad_src。 */
 function pickSource(url) {
   const k = (url.searchParams.get('src') || '').trim().toLowerCase();
-  if (!k) return SOURCES[DEFAULT_SRC];
-  return SOURCES[k] || null;
+  return k ? SOURCES[k] || null : null;
 }
 
 /** 参数里写了 src 但不存在时的统一回应 */
@@ -191,6 +193,45 @@ function badSrc(url) {
       hint: `没有这个源，可用：${Object.keys(SOURCES).join(' / ')}`,
     },
     400
+  );
+}
+
+/** 只支持带 src 的接口忘了给 src：跟 bad_src 分开报，否则提示会是
+ *  「没有这个源，可用：…」，而其实一个源都没选，容易被误解成打错了字。 */
+const SRC_REQUIRED = ['/api/comic', '/api/chapter'];
+function missingSrc(url) {
+  return json(
+    {
+      error: 'missing_src',
+      path: url.pathname,
+      hint: `这个接口必须带 src=，可用：${Object.keys(SOURCES).join(' / ')}`,
+    },
+    400
+  );
+}
+
+/** 路由清单：既当未知路径的 404，也是「漏给参数时不知道该拼什么」的现成参考 */
+function routesIndex() {
+  return json(
+    {
+      error: 'not_found',
+      routes: [
+        '/',
+        '/robots.txt',
+        '/api/search?q=',
+        '/api/search?q=&src=wmh1234',
+        '/api/comic?id=&src=',
+        '/api/updates?list=wmh1234:1234,wmanhua:623',
+        '/api/recent',
+        '/api/recent?src=wmanhua',
+        '/api/sources',
+        '/api/health',
+        '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',
+        '/api/chapter?id=&src=&comic=&alt=',
+        '/img?u=',
+      ],
+    },
+    404
   );
 }
 
@@ -1277,9 +1318,18 @@ export default {
         return await probeImage(url, env);
       }
 
+      /* 走到这里的只剩 /api/comic 和 /api/chapter（其它路由都在前面），
+       * 三个分支必须分开，否则未知路径会被谎报成「源写错了」：
+       *   带了 src 但不认识  → 400 bad_src（打错源名，别静默退回默认源）
+       *   该带 src 却没带    → 400 missing_src（提示可用源清单）
+       *   其它路径          → 404 + 路由清单（原来这里也报 bad_src，浏览器打错
+       *                       一个地址会看到「没有这个源」，指向完全错误的方向） */
       const src = pickSource(url);
-      // 到这里 src 只会是 null（参数里写了个不存在的源）→ 明确报错，别退化成默认源
-      if (!src) return badSrc(url);
+      if (!src) {
+        if ((url.searchParams.get('src') || '').trim()) return badSrc(url);
+        if (SRC_REQUIRED.includes(url.pathname)) return missingSrc(url);
+        return routesIndex();
+      }
 
       /* ---------- 目录 ---------- */
       if (url.pathname === '/api/comic') {
@@ -1523,26 +1573,8 @@ export default {
         );
       }
 
-      return json(
-        {
-          routes: [
-            '/',
-            '/robots.txt',
-            '/api/search?q=',
-            '/api/search?q=&src=wmh1234',
-            '/api/comic?id=&src=',
-            '/api/updates?list=wmh1234:1234,wmanhua:623',
-            '/api/recent',
-            '/api/recent?src=wmanhua',
-            '/api/sources',
-            '/api/health',
-            '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',
-            '/api/chapter?id=&src=&comic=&alt=',
-            '/img?u=',
-          ],
-        },
-        404
-      );
+      // 兜底：正常不会走到（未知路径与缺 src 已在上面的分支处理完）
+      return routesIndex();
     } catch (e) {
       // 连接层失败（fetchSourceSafe 抛出来的）已经不是「服务器内部错误」了，如实报给前端
       if (e && e.fail) return json(e.fail, 502);

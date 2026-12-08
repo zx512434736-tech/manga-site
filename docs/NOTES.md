@@ -683,3 +683,22 @@ PASS 设置面板里有「图片线路」· 切回后 localStorage=proxy · 未�
 `/api/search` 每个源都回 `search_failed`，13 条结果变 0 条。`check` 的「源站解析规则」只验正则，
 不跑接口。**「只搬不改」也必须过一遍四门**（搜索 → 目录 → 章节 → 图片），
 check 通过不等于没搬坏。这条比拆分本身更值得记住。
+
+### 顺带修掉：未知路径被谎报成「源写错了」
+
+`pickSource` 原本在没带 `src` 时返回 `SOURCES[DEFAULT_SRC]`。但 `DEFAULT_SRC = 'unknown'`
+是同步文档用的占位符，**从来不在 `SOURCES` 里**，所以这个「兜底」拿到的是 `undefined`：
+「没写 src」和「src 写错」在下一行 `if (!src)` 处合流，都返回 `400 bad_src`。
+结果是任意未知路径（`/nope`、`/foo/bar`）都会回「没有这个源，可用：wmh1234 / wmanhua」——
+打错一个地址却被告知源名错了，指向完全错误的方向。
+
+改成三路分开：
+
+| 情况 | 现在 |
+|---|---|
+| 带了 `src` 但不认识 | `400 bad_src`（不变，别静默退回默认源） |
+| `/api/comic`、`/api/chapter` 没带 `src` | `400 missing_src`（提示可用源清单） |
+| 其它路径 | `404 not_found` + 路由清单 |
+
+`pickSource` 现在明确返回 `null` 表示「没指定」，不再借道 `DEFAULT_SRC`——那个常量只服务
+`sync.js` 的旧条目清洗和 `getRule` 的规则兜底，不该出现在路由判定里。
