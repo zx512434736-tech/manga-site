@@ -3,7 +3,7 @@
 // 点错源，所以每条规则都锁一个断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normTitle, chapRank, clusterByTitle, END_RANK } from '../src/titles.js';
+import { normTitle, relevance, lcs, chapRank, clusterByTitle, END_RANK } from '../src/titles.js';
 
 test('normTitle：简繁折叠（少年佣兵 / 少年傭兵）', () => {
   assert.equal(normTitle('少年傭兵'), normTitle('少年佣兵'));
@@ -137,4 +137,50 @@ test('clusterByTitle：空输入与单条输入不炸', () => {
   assert.deepEqual(clusterByTitle([]), []);
   const one = [{ src: 'a', id: '1', title: '少年佣兵', latest: '第1话' }];
   assert.deepEqual(clusterByTitle(one), one);
+});
+
+/* ---------------- 相关度打分 ---------------- */
+
+test('lcs：只认连续重合的子串', () => {
+  assert.equal(lcs('海贼王', '海贼王'), 3);
+  assert.equal(lcs('海贼王', 'CROWS海贼版'), 2); // 只有「海贼」连续
+  assert.equal(lcs('海贼王', '我的种马'), 0);
+  assert.equal(lcs('', '海贼王'), 0);
+  assert.equal(lcs('abcabc', 'abc'), 3);
+});
+
+test('relevance：完全相同给满分，标点简繁不影响', () => {
+  assert.equal(relevance('海贼王', '海贼王'), 1);
+  assert.equal(relevance('海贼王', '海賊王'), 1);
+  assert.equal(relevance('「海贼王」', '海贼王'), 1);
+  assert.equal(relevance('fate/zero', 'Ｆａｔｅ／ＺＥＲＯ'), 1);
+});
+
+test('relevance：包含查询但多出字，越短分越高（剧场版系列排在正片之后）', () => {
+  const exact = relevance('海贼王', '海贼王');
+  const sub = relevance('海贼王', '海贼王剧场版 红发歌姬');
+  const vs = relevance('海贼王', '海贼王X七龙珠');
+  assert.ok(sub < exact && sub > 0.5, `剧场版应落在 0.5–1 之间，实际 ${sub}`);
+  assert.ok(vs > sub, '「海贼王X七龙珠」比剧场版短，应更靠前');
+});
+
+test('relevance：查询包含标题（「猎人」能搜到「全职猎人」）', () => {
+  assert.equal(relevance('全职猎人', '猎人'), 0.7);
+});
+
+test('relevance：只重合两个字时给低分，但不为 0', () => {
+  const s = relevance('海贼王', 'CROWS海贼版');
+  assert.ok(s > 0 && s < 0.5, `实际 ${s}`);
+});
+
+test('relevance：字面无关一律 0（线上真实噪声条目）', () => {
+  for (const junk of ['我的种马', '家养闷油瓶', '绝世开挂驯兽师', '痴汉男', '因为爱着你', '十字魔法少年']) {
+    assert.equal(relevance('海贼王', junk), 0, junk + ' 不该得分');
+  }
+});
+
+test('relevance：空查询/空标题不炸', () => {
+  assert.equal(relevance('', '海贼王'), 0);
+  assert.equal(relevance('海贼王', ''), 0);
+  assert.equal(relevance(null, null), 0);
 });

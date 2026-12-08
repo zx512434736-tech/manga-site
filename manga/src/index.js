@@ -28,7 +28,7 @@ import { RULES, escapeRe, unesc, pick, parseSearchByRule, parseWmanhuaChapters }
 // UA 放在共享模块里：规则文件（rules.js）里的钩子也可能要用（详见 ua.js 顶部注释）
 import { UA } from './ua.js';
 import { cleanChapters, makeNumberer, PARSER_SIG } from './chapters.js';
-import { clusterByTitle } from './titles.js';
+import { clusterByTitle, relevance, RELEVANT_FLOOR, FILTER_TRIGGER } from './titles.js';
 import { SOURCES } from './sources.js';
 import { makeSyncTools } from './sync.js';
 import { cacheGet, cachePut, refreshLater, STALE_TTL } from './cache.js';
@@ -1442,18 +1442,35 @@ export default {
           })
         );
 
-        /* 各源结果拼起来之后按「同名」重排：同一部作品跨源相邻，组内最新话在前。
-         * 原来的顺序是按源分段的，同一部作品会一个在列表头、一个在列表尾，
-         * 读者没法对比哪个源更新得多。 */
-        const items = clusterByTitle(groups.flatMap((g) => g.items));
+        /* 各源结果拼起来之后：先按「标题像不像查询」排序，再按「同名」聚类。
+         * 源站搜索普遍偏宽，搜「海贼王」会带出只因站内标签命中的无关条目，
+         * 原来它们和其它结果混在一起，读者得自己筛。
+         *
+         * 过滤是有前提的：至少 FILTER_TRIGGER 条过 RELEVANT_FLOOR 才敢丢其余。
+         * 用英文名/别名搜时（所有标题都 0 分），原样返回，不能变成「没搜到」——
+         * 那会被理解成源站挂了，比多几条无关结果糟得多。 */
+        const merged = groups.flatMap((g) => g.items);
+        const scored = merged.map((it) => ({ it, s: relevance(q, it.title) }));
+        const kept = scored.filter((x) => x.s >= RELEVANT_FLOOR);
+        const use = kept.length >= FILTER_TRIGGER ? kept : scored;
+        use.sort((a, b) => b.s - a.s);
+        const items = clusterByTitle(use.map((x) => x.it));
+
+        /* 过滤之后各源还剩几条：顶部「漫画1234 9 条」必须和下面的卡片数对得上，
+         * 否则读者会以为结果被吞了。rawCount 留着给排查用。 */
+        const shown = new Map();
+        for (const it of items) shown.set(it.src, (shown.get(it.src) || 0) + 1);
+
         return json({
           ok: true,
           q,
           count: items.length,
+          filtered: merged.length - items.length,
           groups: groups.map((g) => ({
             src: g.src,
             label: g.label,
-            count: g.count,
+            count: shown.get(g.src) || 0,
+            rawCount: g.count,
             error: g.error,
             hint: g.hint,
           })),

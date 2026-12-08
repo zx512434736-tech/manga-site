@@ -93,4 +93,71 @@ const sortChapters = (list) => {
   return keyed.map((x) => x.ch);
 };
 
-export { esc, imgUrl, firstChar, coverInner, maxNoOf, noFromName, sortChapters, itemKey, shelfTitle, bookKey };
+/** 目录的计数口径：源站有的按「话」连载，有的按「卷」打包，还有一半一半的。
+ *  W漫画的《海贼王》目录就是混合的：前 105 条是「1卷…105卷」（每卷一整卷、209 张图），
+ *  后面 300 条是「901话…1200话」。照抄「共 N 话」会写成「共 405 话，最新：第1200话」，
+ *  同一行里自相矛盾；一律改成「卷」同样不对。所以按实际构成来写。
+ * @param {Array<{ name?: string }>} [chs]
+ * @returns {{ unit: '卷'|'话'|'项', vol: number, chap: number }}
+ */
+const unitStat = (chs) => {
+  let vol = 0;
+  let chap = 0;
+  for (const c of chs || []) {
+    const name = String((c && c.name) || '');
+    if (/[卷捲冊册]/.test(name)) vol++;
+    else if (/[话話回章集期]/.test(name)) chap++;
+  }
+  // 两种都占一定比例才算混合；零星几条（番外、设定图）不影响口径
+  const mix = vol >= 3 && chap >= 3;
+  return { unit: mix ? '项' : vol > chap ? '卷' : '话', vol, chap };
+};
+
+/** 计数单位：「卷」「话」或「项」
+ * @param {Array<{ name?: string }>} [chs] @returns {'卷'|'话'|'项'} */
+const unitOf = (chs) => unitStat(chs).unit;
+
+/** 混合目录的构成说明（「105 卷 + 300 话」）；单一目录返回空串
+ * @param {Array<{ name?: string }>} [chs] @returns {string} */
+const unitDetail = (chs) => {
+  const { unit, vol, chap } = unitStat(chs);
+  return unit === '项' ? `${vol} 卷 + ${chap} 话` : '';
+};
+
+/** 章节的话号：优先源站给的 no，其次从名字里取。
+ *  卷制目录（「105卷」）走 noFromName 取不到，退到名字里第一个数字——
+ *  「跳到第 N 话」只要有个大致刻度就够，不强求语义精确。
+ * @param {{ no?: number|null, name?: string }} [ch]
+ * @returns {number|null}
+ */
+const chNo = (ch) => {
+  if (!ch) return null;
+  if (typeof ch.no === 'number' && isFinite(ch.no)) return ch.no;
+  const n = noFromName(ch.name);
+  if (n != null) return n;
+  const m = /(\d{1,5})/.exec(String(ch.name || ''));
+  return m ? Number(m[1]) : null;
+};
+
+/** 「跳到第 N 话」该落到哪一章：先找话号恰好是 N 的，没有再找话号大于 N 里最小的那一个。
+ *  混合目录里 105 卷之后直接跳到 901 话，这时跳 200 只能落到 901 话——
+ *  这是能给出的最好答案，比回一句「没有这一话」有用。
+ * @param {Array<{ no?: number|null, name?: string }>} chs
+ * @param {number|string} n
+ * @returns {any}
+ */
+const jumpTarget = (chs, n) => {
+  const want = Number(n);
+  if (!want || !isFinite(want) || want < 0) return null;
+  let next = null;
+  let nextNo = Infinity;
+  for (const c of chs || []) {
+    const no = chNo(c);
+    if (no == null) continue;
+    if (no === want) return c;
+    if (no > want && no < nextNo) { nextNo = no; next = c; }
+  }
+  return next;
+};
+
+export { esc, imgUrl, firstChar, coverInner, maxNoOf, noFromName, chNo, jumpTarget, sortChapters, itemKey, shelfTitle, bookKey, unitOf, unitDetail, unitStat };

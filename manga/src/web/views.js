@@ -4,7 +4,7 @@
 
 import { APP, SOURCES, ALL, FEED_SRCS, curFilter, setFilter, toast } from './env.js';
 import { load, save, LS } from './store.js';
-import { esc, imgUrl, coverInner, firstChar, noFromName, itemKey } from './text.js';
+import { esc, imgUrl, coverInner, firstChar, noFromName, itemKey, unitOf } from './text.js';
 import { shelf, putOnShelf, markGone } from './shelf.js';
 import { getComic, normalize, staleComic, api, chapterUrl, warmChapter, FAIL_CN, loadSourceWarn } from './api.js';
 import { updMap, updAgoTxt, updDelta, paintBadges, checkUpdates } from './updates.js';
@@ -224,7 +224,7 @@ import { openSwitch } from './comic.js';
         try {
           const data = await getComic(target.id, target.src, true);
           putOnShelf(data, target.src);
-          toast('已加入书架：' + (data.title || target.id) + '（' + data.total + ' 话）');
+          toast('已加入书架：' + (data.title || target.id) + '（' + data.total + ' ' + unitOf(data.chapters) + '）');
           location.hash = '#/c/' + target.src + '/' + target.id;
         } catch (e) {
           toast('添加失败：' + e.message);
@@ -245,9 +245,12 @@ import { openSwitch } from './comic.js';
         .then((data) => {
           const groups = data.groups || [];
           if (meta) {
+            /* 「已滤 N 条」是特意露出来的：结果条数比源站说的少时，读者要能看出
+             * 是「被判定为无关收起来了」，而不是「有几条没加载出来」。 */
+            const cut = data.filtered > 0 ? ` · 已滤 ${data.filtered} 条无关` : '';
             meta.innerHTML = groups
               .map((g) => `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || '失败') + '</b>' : g.count + ' 条'}`)
-              .join(' · ');
+              .join(' · ') + cut;
           }
           if (!data.items || !data.items.length) {
             const bad = groups.filter((g) => g.error);
@@ -388,23 +391,31 @@ import { openSwitch } from './comic.js';
       }
     };
 
-    const ago = (ms) => {
+    /* 原先写「更新于 N 小时前」，容易被读成「你这一页是 N 小时前抓的」。
+     * 实际是后台那份更新榜快照的生成时刻：cron 每 10 分钟刷一次、KV 15 分钟过期，
+     * 所以超过 30 分钟还没换，就是后台真的没在跑，明说比让读者猜好。 */
+    const since = (ms) => {
       const m = Math.round(ms / 60000);
       if (m < 1) return '刚刚';
       if (m < 60) return m + ' 分钟前';
-      return Math.round(m / 60) + ' 小时前';
+      if (m < 60 * 24) return Math.round(m / 60) + ' 小时前';
+      return Math.round(m / 1440) + ' 天前';
     };
+    const STALE_MS = 30 * 60000;
+    // 「数据 刚刚同步」中间那个空格在中文里很别扭，一分钟内单独说
+    const syncTxt = (age) => (age < 60000 ? '数据刚刚同步' : '数据 ' + since(age) + '同步');
 
     const paint = (data) => {
       const groups = (data.groups || []).filter((g) => FEED_SRCS.includes(g.src));
       const g = groups.find((x) => x.src === filter);
       if (meta) {
+        const age = data.ts ? Math.max(0, Date.now() - data.ts) : 0;
         // 抓取失败时列表会沿用上一版快照（后端标 stale）：必须写出来，
         // 否则「数据是旧的、封面又是死链」看起来就像本站坏了
         meta.innerHTML =
           (g ? `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || '失败') + '</b>' : g.count + ' 条'}` : '') +
           (g && g.stale ? ' · <b class="bad">下面是旧榜</b>' : '') +
-          (data.ts ? `${g ? ' · ' : ''}更新于 ${ago(Math.max(0, Date.now() - data.ts))}` : '');
+          (data.ts ? `${g ? ' · ' : ''}${syncTxt(age)}` + (age > STALE_MS ? ' · <b class="bad">更新可能已停</b>' : '') : '');
       }
 
       const items = (data.items || []).filter((c) => c.src === filter);

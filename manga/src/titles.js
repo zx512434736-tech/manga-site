@@ -4,10 +4,11 @@
  * 直接按字符串相等比较会把同一部作品拆到结果列表的两端（原来的顺序是「按源分段」，
  * 漫画1234 的全部在前、W漫画的全部在后），读者没法一眼看出哪个源更新得更多。
  *
- * 这里做三件事：
+ * 这里做四件事：
  *   1. 标题归一：全角转半角、去掉标点空格、把常见繁体字折成简体；
- *   2. 同名归一组，组内按最新话号从新到旧排，把「更新最多的源」顶到组首并标「最新」；
- *   3. 同一个源里标题与话号都相同的条目只留一条（源站自己重复收录，如 W漫画的
+ *   2. 相关度打分：按标题与查询的重合程度给 0–1 分，供聚合搜索排序/过滤；
+ *   3. 同名归一组，组内按最新话号从新到旧排，把「更新最多的源」顶到组首并标「最新」；
+ *   4. 同一个源里标题与话号都相同的条目只留一条（源站自己重复收录，如 W漫画的
  *      584「少年佣兵」与 8662「少年傭兵」都是第280話）。
  *
  * 取舍：宁可漏合并，也不要把两部作品并到一起。繁简表只收「一简对一繁」且无歧义的
@@ -56,6 +57,59 @@ function normTitle(s) {
    * 只去这两个虚字，不动实词——去多了会把「龙王」并进「龙王传说」。 */
   return out.replace(/[之的]/g, '');
 }
+
+/** 最长公共子串长度（必须连续）。a/b 都已归一，长度上限是标题长度，O(n·m) 够用。 */
+function lcs(a, b) {
+  if (!a || !b) return 0;
+  let best = 0;
+  let prev = new Array(b.length + 1).fill(0);
+  let cur = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : 0;
+      if (cur[j] > best) best = cur[j];
+    }
+    const t = prev;
+    prev = cur;
+    cur = t;
+  }
+  return best;
+}
+
+/** 查询与标题的相关度，0–1。0 表示「一个字都不重合」。
+ *
+ * 源站搜索普遍偏宽（W漫画会凑满 24 条），搜「海贼王」也会带出「我的种马」这类
+ * 只因站内标签命中的条目。这里只做一件最保守的事：按标题重合程度打分，
+ * 让真正同名的排前面、字面无关的沉底（或按调用方的规则丢弃）。
+ *
+ *   海贼王 / 海贼王                → 1
+ *   海贼王 / 海贼王剧场版 红发歌姬  → 0.64（包含查询，但多出的字越多越低）
+ *   海贼王 / 海贼王X七龙珠          → 0.66
+ *   猎人   / 全职猎人              → 0.7（标题是查询的一部分）
+ *   海贼王 / CROWS海贼版           → 0.4（只重合「海贼」两个字）
+ *   海贼王 / 我的种马              → 0
+ *
+ * 只按字面，不做别名——「one piece」搜不到「海贼王」是已知且接受的代价：
+ * 那种情况所有条目都接近 0 分，调用方会整体不过滤（见 FILTER_TRIGGER）。 */
+function relevance(q, title) {
+  const a = normTitle(q);
+  const b = normTitle(title);
+  if (!a || !b) return 0;
+  if (b === a) return 1;
+  if (b.includes(a)) return 0.85 - (0.3 * (b.length - a.length)) / b.length;
+  if (a.includes(b)) return 0.7;
+  return (lcs(a, b) / a.length) * 0.6;
+}
+
+/* 判定「算搜索结果」的地板分，以及「可以开始过滤」的前提。
+ *
+ * 地板取 0.3：只重合一个虚字（搜「星甲魂将传」带出的「星武神诀」，1/5 字符 → 0.12）
+ * 落在下面；而日文/繁体标题的字面重合（「進擊的巨人」对「进击的巨人」→ 0.36）留在上面。
+ *
+ * 前提取 2：至少两条过线才敢丢，否则原样返回。用英文名/别名搜时所有标题都接近 0 分，
+ * 这时候如果照过滤就会变成「没搜到」——那会被理解成源站挂了，比多几条无关结果糟得多。 */
+const RELEVANT_FLOOR = 0.3;
+const FILTER_TRIGGER = 2;
 
 /* 话号上限，用来表示「已经完结」：「最终话」比任何具体话号都新。 */
 const END_RANK = 1e6;
@@ -129,4 +183,4 @@ function clusterByTitle(items) {
   return out;
 }
 
-export { normTitle, chapRank, clusterByTitle, FOLD, END_RANK };
+export { normTitle, relevance, lcs, chapRank, clusterByTitle, FOLD, END_RANK, RELEVANT_FLOOR, FILTER_TRIGGER };

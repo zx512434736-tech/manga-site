@@ -80,6 +80,15 @@
   .sec{font-size:13px;color:var(--dim);font-weight:500;margin:34px 0 14px;letter-spacing:.6px}
   .chsec{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:34px 0 14px;flex-wrap:wrap}
   .chsec .sec{margin:0}
+  .chsec-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .jumpbox{display:flex;align-items:center;gap:6px}
+  .jump{width:96px;padding:6px 10px;font:inherit;font-size:12px;border-radius:10px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--ink);
+    -moz-appearance:textfield;appearance:textfield}
+  .jump::placeholder{color:var(--dim)}
+  .jump:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 3px rgba(94,234,212,.08)}
+  .jump::-webkit-outer-spin-button,.jump::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .btn.jbtn{padding:6px 12px;font-size:12px;border-radius:10px}
   .seg.mini button{padding:3px 11px;font-size:12px}
   .smeta{font-weight:400;color:#6f7787;letter-spacing:0;margin-left:6px}
   .bad{color:#e0796b;font-weight:400}
@@ -155,6 +164,8 @@
   .cinfo{flex:1;min-width:240px}
   .cinfo h1{font-size:24px;margin:0 0 7px;line-height:1.3;font-weight:800;letter-spacing:-.01em}
   .dim{color:var(--dim);font-size:13px}
+  /* 「（105 卷 + 300 话）」这种括注不许在括号里断行，否则手机上会折成「（105 卷 + 300 / 话）」 */
+  .nb{white-space:nowrap}
   .cbtns{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
   .chlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
   .ch{display:block;padding:10px 12px;background:rgba(255,255,255,.04);border:1px solid var(--line);
@@ -165,6 +176,9 @@
   .ch.done::before{content:"✓ ";color:var(--ok)}
   .ch.cur{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc);
     box-shadow:0 0 0 3px rgba(94,234,212,.08),0 8px 24px rgba(94,234,212,.12)}
+  /* 「跳到第 N 话」定位到的那一格闪一下，否则滚过去也看不出是哪一格 */
+  .ch.hit{border-color:rgba(167,139,250,.8);background:rgba(167,139,250,.18);color:#fff;
+    box-shadow:0 0 0 3px rgba(167,139,250,.14);transition:background .3s,border-color .3s}
 
   .pgbar{position:fixed;top:0;left:0;right:0;height:2px;z-index:30;transition:opacity .18s}
   body.ui-hidden .pgbar{opacity:0}
@@ -454,6 +468,17 @@
     .add{flex:1 1 100%;min-width:0;max-width:none}
     .chead{gap:14px}
     .ccover{width:104px}
+  }
+
+  /* 390px 的屏按 148px 最小宽只排得下 2 列，一屏 4 本，翻书架要一直划。
+     窄屏改成固定 3 列：卡片 ~114px 宽，封面仍是 3:4，标题 11.5px 两行封顶。 */
+  @media (max-width:520px){
+    .grid{grid-template-columns:repeat(3,1fr);gap:10px}
+    .card .ctitle{padding:7px 8px 2px;font-size:11.5px;min-height:31px}
+    .card .cmeta{padding:0 8px 8px;font-size:11px}
+    .chsec{gap:8px}
+    .chsec-r{gap:6px}
+    .jump{width:84px}
   }
 </style>
 </head>

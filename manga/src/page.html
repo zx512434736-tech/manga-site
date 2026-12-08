@@ -80,6 +80,15 @@
   .sec{font-size:13px;color:var(--dim);font-weight:500;margin:34px 0 14px;letter-spacing:.6px}
   .chsec{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:34px 0 14px;flex-wrap:wrap}
   .chsec .sec{margin:0}
+  .chsec-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .jumpbox{display:flex;align-items:center;gap:6px}
+  .jump{width:96px;padding:6px 10px;font:inherit;font-size:12px;border-radius:10px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--ink);
+    -moz-appearance:textfield;appearance:textfield}
+  .jump::placeholder{color:var(--dim)}
+  .jump:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 3px rgba(94,234,212,.08)}
+  .jump::-webkit-outer-spin-button,.jump::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .btn.jbtn{padding:6px 12px;font-size:12px;border-radius:10px}
   .seg.mini button{padding:3px 11px;font-size:12px}
   .smeta{font-weight:400;color:#6f7787;letter-spacing:0;margin-left:6px}
   .bad{color:#e0796b;font-weight:400}
@@ -155,6 +164,8 @@
   .cinfo{flex:1;min-width:240px}
   .cinfo h1{font-size:24px;margin:0 0 7px;line-height:1.3;font-weight:800;letter-spacing:-.01em}
   .dim{color:var(--dim);font-size:13px}
+  /* 「（105 卷 + 300 话）」这种括注不许在括号里断行，否则手机上会折成「（105 卷 + 300 / 话）」 */
+  .nb{white-space:nowrap}
   .cbtns{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
   .chlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
   .ch{display:block;padding:10px 12px;background:rgba(255,255,255,.04);border:1px solid var(--line);
@@ -165,6 +176,9 @@
   .ch.done::before{content:"✓ ";color:var(--ok)}
   .ch.cur{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc);
     box-shadow:0 0 0 3px rgba(94,234,212,.08),0 8px 24px rgba(94,234,212,.12)}
+  /* 「跳到第 N 话」定位到的那一格闪一下，否则滚过去也看不出是哪一格 */
+  .ch.hit{border-color:rgba(167,139,250,.8);background:rgba(167,139,250,.18);color:#fff;
+    box-shadow:0 0 0 3px rgba(167,139,250,.14);transition:background .3s,border-color .3s}
 
   .pgbar{position:fixed;top:0;left:0;right:0;height:2px;z-index:30;transition:opacity .18s}
   body.ui-hidden .pgbar{opacity:0}
@@ -455,6 +469,17 @@
     .chead{gap:14px}
     .ccover{width:104px}
   }
+
+  /* 390px 的屏按 148px 最小宽只排得下 2 列，一屏 4 本，翻书架要一直划。
+     窄屏改成固定 3 列：卡片 ~114px 宽，封面仍是 3:4，标题 11.5px 两行封顶。 */
+  @media (max-width:520px){
+    .grid{grid-template-columns:repeat(3,1fr);gap:10px}
+    .card .ctitle{padding:7px 8px 2px;font-size:11.5px;min-height:31px}
+    .card .cmeta{padding:0 8px 8px;font-size:11px}
+    .chsec{gap:8px}
+    .chsec-r{gap:6px}
+    .jump{width:84px}
+  }
 </style>
 </head>
 <body>
@@ -654,6 +679,46 @@
     });
     keyed.sort((a, b) => a.k - b.k || a.i - b.i);
     return keyed.map((x) => x.ch);
+  };
+  var unitStat = (chs) => {
+    let vol = 0;
+    let chap = 0;
+    for (const c of chs || []) {
+      const name = String(c && c.name || "");
+      if (/[卷捲冊册]/.test(name)) vol++;
+      else if (/[话話回章集期]/.test(name)) chap++;
+    }
+    const mix = vol >= 3 && chap >= 3;
+    return { unit: mix ? "项" : vol > chap ? "卷" : "话", vol, chap };
+  };
+  var unitOf = (chs) => unitStat(chs).unit;
+  var unitDetail = (chs) => {
+    const { unit, vol, chap } = unitStat(chs);
+    return unit === "项" ? `${vol} 卷 + ${chap} 话` : "";
+  };
+  var chNo = (ch) => {
+    if (!ch) return null;
+    if (typeof ch.no === "number" && isFinite(ch.no)) return ch.no;
+    const n = noFromName(ch.name);
+    if (n != null) return n;
+    const m = /(\d{1,5})/.exec(String(ch.name || ""));
+    return m ? Number(m[1]) : null;
+  };
+  var jumpTarget = (chs, n) => {
+    const want = Number(n);
+    if (!want || !isFinite(want) || want < 0) return null;
+    let next = null;
+    let nextNo = Infinity;
+    for (const c of chs || []) {
+      const no = chNo(c);
+      if (no == null) continue;
+      if (no === want) return c;
+      if (no > want && no < nextNo) {
+        nextNo = no;
+        next = c;
+      }
+    }
+    return next;
   };
 
   // src/web/shelf.js
@@ -1666,13 +1731,16 @@
     if (order === "desc") chs.reverse();
     return chs.map((ch) => {
       const cls = ["ch", read[ch.id] ? "done" : "", hist && hist.chapterId === ch.id ? "cur" : ""].filter(Boolean).join(" ");
-      return comic.readable ? `<a class="${cls}" href="#/r/${esc(comic.src)}/${esc(comic.id)}/${esc(ch.id)}">${esc(ch.name)}</a>` : `<a class="${cls}" href="${esc(extBase + ch.id + ".html")}" target="_blank" rel="noopener noreferrer">${esc(ch.name)}</a>`;
+      return comic.readable ? `<a class="${cls}" data-id="${esc(ch.id)}" href="#/r/${esc(comic.src)}/${esc(comic.id)}/${esc(ch.id)}">${esc(ch.name)}</a>` : `<a class="${cls}" data-id="${esc(ch.id)}" href="${esc(extBase + ch.id + ".html")}" target="_blank" rel="noopener noreferrer">${esc(ch.name)}</a>`;
     }).join("");
   }
   function renderComic(comic) {
     const hist = load(LS.hist, {})[itemKey(comic.src, comic.id)];
     const cover = imgUrl(comic.cover);
     const chs = comic.chapters || [];
+    const unit = unitOf(chs);
+    const detail = unitDetail(chs);
+    const countText = comic.total ? " · 共 " + comic.total + " " + unit + (detail ? '<span class="nb">（' + detail + "）</span>" : "") : "";
     const extBase = comic.origin ? comic.origin + "/" + comic.id + "/" : "";
     const order = chOrder();
     const list = chapterCells(comic, order);
@@ -1686,7 +1754,7 @@
           <div class="ccover${cover ? "" : " ph"}">${coverInner(cover, comic.title)}</div>
           <div class="cinfo">
             <h1>${esc(comic.title || comic.id)}</h1>
-            <div class="dim">${esc(comic.author || "")}${comic.total ? " · 共 " + comic.total + " 话" : ""}${comic.latest ? " · 最新：" + esc(comic.latest) : ""}</div>
+            <div class="dim">${esc(comic.author || "")}${countText}${comic.latest ? " · 最新：" + esc(comic.latest) : ""}</div>
             ${hist ? `<div class="dim">上次读到 ${esc(hist.chapterName || "")}</div>` : ""}
             <div class="cbtns">
               ${hist && comic.readable && chs.some((c) => c.id === hist.chapterId) ? readBtn("继续阅读", "primary", hist.chapterId) : ""}
@@ -1700,9 +1768,12 @@
         </div>
         <div class="chsec">
           <h2 class="sec">章节（${chs.length}）</h2>
-          <div class="seg mini" id="sortSeg">
-            <button data-o="asc" class="${order === "asc" ? "on" : ""}">正序</button>
-            <button data-o="desc" class="${order === "desc" ? "on" : ""}">倒序</button>
+          <div class="chsec-r">
+            ${chs.length > 100 ? `<div class="jumpbox"><input id="chJump" class="jump" type="number" inputmode="numeric" min="1" placeholder="跳到第几话" aria-label="跳到第几话"><button class="btn jbtn" id="chJumpBtn">跳</button></div>` : ""}
+            <div class="seg mini" id="sortSeg">
+              <button data-o="asc" class="${order === "asc" ? "on" : ""}">正序</button>
+              <button data-o="desc" class="${order === "desc" ? "on" : ""}">倒序</button>
+            </div>
           </div>
         </div>
         <div class="chlist" id="chlist">${list || '<div class="empty">没解析到章节。</div>'}</div>
@@ -1756,6 +1827,36 @@
       seg.querySelectorAll("[data-o]").forEach((x) => x.classList.toggle("on", x.dataset.o === b.dataset.o));
       toast(b.dataset.o === "desc" ? "已切到倒序：最新一话在最前" : "已切到正序：第 1 话在最前");
     };
+    const jump = document.getElementById("chJump");
+    if (jump) {
+      const go = () => {
+        const n = Number(String(jump.value).replace(/[^\d]/g, ""));
+        if (!n) {
+          jump.focus();
+          return;
+        }
+        const t = jumpTarget(chs, n);
+        const el = t && document.querySelector('#chlist .ch[data-id="' + CSS.escape(String(t.id)) + '"]');
+        if (!el) {
+          const last = chs[chs.length - 1];
+          toast("没找到第 " + n + " 话；这本目录到「" + (last ? last.name : "?") + "」为止");
+          return;
+        }
+        jump.blur();
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        el.classList.add("hit");
+        setTimeout(() => el.classList.remove("hit"), 2400);
+        if (t.name) toast("已定位到「" + t.name + "」");
+      };
+      jump.onkeydown = (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          go();
+        }
+      };
+      const jb = document.getElementById("chJumpBtn");
+      if (jb) jb.onclick = go;
+    }
   }
   function openSwitch(comic) {
     const others = ALL.filter((k) => k !== comic.src);
@@ -2109,7 +2210,7 @@
         try {
           const data = await getComic(target.id, target.src, true);
           putOnShelf(data, target.src);
-          toast("已加入书架：" + (data.title || target.id) + "（" + data.total + " 话）");
+          toast("已加入书架：" + (data.title || target.id) + "（" + data.total + " " + unitOf(data.chapters) + "）");
           location.hash = "#/c/" + target.src + "/" + target.id;
         } catch (e) {
           toast("添加失败：" + e.message);
@@ -2126,7 +2227,8 @@
       api("/api/search?q=" + encodeURIComponent(q)).then((data) => {
         const groups = data.groups || [];
         if (meta) {
-          meta.innerHTML = groups.map((g) => `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || "失败") + "</b>" : g.count + " 条"}`).join(" · ");
+          const cut = data.filtered > 0 ? ` · 已滤 ${data.filtered} 条无关` : "";
+          meta.innerHTML = groups.map((g) => `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || "失败") + "</b>" : g.count + " 条"}`).join(" · ") + cut;
         }
         if (!data.items || !data.items.length) {
           const bad = groups.filter((g) => g.error);
@@ -2243,17 +2345,21 @@
         openLatest(raw.slice(0, i), raw.slice(i + 1), lt);
       }
     };
-    const ago = (ms) => {
+    const since = (ms) => {
       const m = Math.round(ms / 6e4);
       if (m < 1) return "刚刚";
       if (m < 60) return m + " 分钟前";
-      return Math.round(m / 60) + " 小时前";
+      if (m < 60 * 24) return Math.round(m / 60) + " 小时前";
+      return Math.round(m / 1440) + " 天前";
     };
+    const STALE_MS = 30 * 6e4;
+    const syncTxt = (age) => age < 6e4 ? "数据刚刚同步" : "数据 " + since(age) + "同步";
     const paint = (data2) => {
       const groups = (data2.groups || []).filter((g2) => FEED_SRCS.includes(g2.src));
       const g = groups.find((x) => x.src === filter);
       if (meta) {
-        meta.innerHTML = (g ? `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || "失败") + "</b>" : g.count + " 条"}` : "") + (g && g.stale ? ' · <b class="bad">下面是旧榜</b>' : "") + (data2.ts ? `${g ? " · " : ""}更新于 ${ago(Math.max(0, Date.now() - data2.ts))}` : "");
+        const age = data2.ts ? Math.max(0, Date.now() - data2.ts) : 0;
+        meta.innerHTML = (g ? `${esc(g.label)} ${g.error ? '<b class="bad">' + esc(FAIL_CN[g.error] || "失败") + "</b>" : g.count + " 条"}` : "") + (g && g.stale ? ' · <b class="bad">下面是旧榜</b>' : "") + (data2.ts ? `${g ? " · " : ""}${syncTxt(age)}` + (age > STALE_MS ? ' · <b class="bad">更新可能已停</b>' : "") : "");
       }
       const items = (data2.items || []).filter((c) => c.src === filter);
       if (!items.length) {
