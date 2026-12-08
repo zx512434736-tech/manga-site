@@ -7,6 +7,7 @@ import { firstChar, imgUrl, esc, itemKey } from './text.js';
 import { toast, SOURCES } from './env.js';
 import { shelf } from './shelf.js';
 import { updMap } from './updates.js';
+import { openDialog } from './a11y.js';
 
   /* ---- 书架分享图 ----
    * 为什么在前端画：封面本来就走 /img 同源代理，canvas 不会被污染；Worker 侧零 CPU 开销。
@@ -274,10 +275,9 @@ import { updMap } from './updates.js';
     document.body.appendChild(m);
 
     let objUrl = '';
-    const close = () => {
-      m.remove();
-      if (objUrl) URL.revokeObjectURL(objUrl);
-    };
+    const close = openDialog(m, {
+      onClose: () => { if (objUrl) URL.revokeObjectURL(objUrl); },
+    });
     m.addEventListener('click', (e) => { if (e.target === m) close(); });
     m.querySelector('.close').onclick = close;
 

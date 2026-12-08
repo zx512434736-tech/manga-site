@@ -98,8 +98,8 @@ import { openSwitch } from './comic.js';
 
     // 筛选条：全部 / 每个源
     const seg = [
-      `<button data-f="all" class="${filter === 'all' ? 'on' : ''}">全部</button>`,
-      ...ALL.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${esc(SOURCES[k].label)}</button>`),
+      `<button data-f="all" class="${filter === 'all' ? 'on' : ''}" aria-pressed="${filter === 'all'}">全部</button>`,
+      ...ALL.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}" aria-pressed="${filter === k}">${esc(SOURCES[k].label)}</button>`),
     ].join('');
 
     APP.innerHTML = `
@@ -134,7 +134,7 @@ import { openSwitch } from './comic.js';
                   <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
                 </div>
               </div>
-             ${ALL.length > 1 ? `<div class="seg chips" id="seg">${seg}</div>` : ''}
+             ${ALL.length > 1 ? `<div class="seg chips" id="seg" role="group" aria-label="按来源筛选">${seg}</div>` : ''}
              <div class="grid">${cards || `<div class="empty">${onlyNew ? '没有检测到更新的作品。' : '书架是空的。上面搜漫画名，或粘一个漫画详情页地址。'}</div>`}</div>
              ${orphan.length && filter === 'all'
                ? `<h2 class="sec">来源已下线（${orphan.length}）</h2>
@@ -357,8 +357,8 @@ import { openSwitch } from './comic.js';
         <header class="hdr">
           <h1>最近更新</h1>
           <div class="tools">
-            <div class="seg" id="useg">
-              ${FEED_SRCS.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${esc(SOURCES[k].label)}</button>`).join('')}
+            <div class="seg" id="useg" role="group" aria-label="按来源筛选">
+              ${FEED_SRCS.map((k) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}" aria-pressed="${filter === k}">${esc(SOURCES[k].label)}</button>`).join('')}
             </div>
           </div>
         </header>

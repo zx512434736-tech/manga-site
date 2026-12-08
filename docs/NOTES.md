@@ -702,3 +702,64 @@ check 通过不等于没搬坏。这条比拆分本身更值得记住。
 
 `pickSource` 现在明确返回 `null` 表示「没指定」，不再借道 `DEFAULT_SRC`——那个常量只服务
 `sync.js` 的旧条目清洗和 `getRule` 的规则兜底，不该出现在路由判定里。
+
+---
+
+## 十五、无障碍：弹层当对话框（2026-12-08）
+
+### 起点
+
+全站只有 8 处 `aria-label`、0 个 `role`。章节抽屉、阅读设置、换源、备份、分享图这五个弹层
+都是「点遮罩或按钮才关得掉」的 div：Tab 会跑到遮罩后面的书架上，Esc 什么都不做，
+关掉之后焦点掉回 `<body>`，纯键盘用户点进弹层就回不到原处。
+
+### 新增 `src/web/a11y.js`
+
+| 导出 | 做什么 |
+|---|---|
+| `openDialog(mask, { label, initial, onClose })` | 给 `.mask` 补 `role=dialog` / `aria-modal` / `aria-label`（不给就用里面的 `h3`），`tabindex=-1` 让它可聚焦；打开时把 `#app` 设 `aria-hidden`；返回 `close()`，关掉后把焦点还给打开它的按钮 |
+| `setPressed(buttons, active)` | 分段按钮的 `.on` 和 `aria-pressed` 一起改 |
+
+Tab 和 Esc 挂在 **document** 上而不是弹层上：分享图生成完会把 `.sheet` 整块 innerHTML 换掉，
+绑在节点上的监听会随节点一起消失。Tab 到首尾时绕回，焦点被挤到弹层外时拉回。
+Esc 不抢输入法的 `isComposing`。
+
+### 撞出来的真 bug：Esc 会顺手退出整章
+
+阅读器本来就有一条全局快捷键「Esc 退回目录页」（`reader.js`）。接上对话框后，在阅读设置里按
+Esc 会**同时**关弹层和退出整章。两处都修：
+
+1. `a11y.onKey` 处理完 Esc 后 `stopPropagation()` —— 这个按键已经被弹层用掉了；
+2. `reader.js` 的 `onKey` 开头加 `if (document.querySelector('.mask')) return;` ——
+   顺手把「弹层里按方向键会翻章」也一起挡了（读者在设置里调宽度，底下的章节被换掉）。
+
+第 2 条看着冗余，但它是语义上的正确位置：有弹层时方向键和 Esc 都该归弹层。
+
+### 其余的顺带
+
+- 五个弹层全部换成 `openDialog`（换源 / 章节抽屉 / 阅读设置 / 备份 / 分享图），
+  章节抽屉打开时直接聚焦「当前在看的那一话」——它已经滚到视口中央，读屏从这个位置念。
+- `#toast` 补 `role=status aria-live=polite aria-atomic`：收藏成功、换源失败这些反馈
+  以前只对眼睛有效。
+- 筛选条与排序条补 `role=group` + `aria-label` + `aria-pressed`（`.seg` 的选中态是纯 class）。
+- 顶栏 `<nav aria-label="站点">`、底栏 `div.tabbar` → `nav.tabbar`、当前页 `aria-current="page"`、
+  两个搜索框补 `aria-label`（原来只有 placeholder）。
+- 底栏焦点环 `outline-offset:-4px` + 圆角：四格等分，默认外扩 2px 会压到相邻格上。
+
+### 验证
+
+无头 Chrome 键盘走查（`.tmp/a11y*.mjs`，脚本不进仓库）：
+
+```
+换源弹层 role=dialog/aria-modal/true，打开时焦点在弹层上（读屏先念标题）
+Tab 首尾双向绕回、点遮罩关闭、Esc 关闭后焦点回到「换个源」按钮
+章节抽屉打开即聚焦 .ch.cur；Esc 后焦点回到「章节」按钮
+阅读设置三组 aria-pressed 与 .on 完全一致；点「宽」后同步
+弹层里按 → 不翻章；Esc 关弹层后 hash 不变；再按一次 Esc 才退回目录
+鼠标点击打开时不出现焦点环（:focus-visible 只在键盘交互时匹配）
+```
+
+四门（搜索 13 条 / 目录 405 项 / 章节 209 图 / 图片 200 webp）与页面冒烟、控制台无报错。
+
+**踩的坑**：走查脚本一开始直接打开 `/#/c/...` 而没先走 `?t=devtoken`，拿到的是解锁页，
+于是「弹层打不开、焦点在一个没有 id 的输入框上」看起来像严重 bug，其实是测试没解锁。

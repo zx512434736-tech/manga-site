@@ -3,6 +3,7 @@
 
 
 import { APP, SOURCES, ALL, toast } from './env.js';
+import { openDialog, setPressed } from './a11y.js';
 import { load, save, LS, chOrder } from './store.js';
 import { esc, imgUrl, coverInner, itemKey, maxNoOf, unitOf, unitDetail, jumpTarget } from './text.js';
 import { shelf, putOnShelf, markGone, sameBook } from './shelf.js';
@@ -132,9 +133,9 @@ import { parseTarget } from './views.js';
           <h2 class="sec">章节（${chs.length}）</h2>
           <div class="chsec-r">
             ${chs.length > 100 ? `<div class="jumpbox"><input id="chJump" class="jump" type="number" inputmode="numeric" min="1" placeholder="跳到第几话" aria-label="跳到第几话"><button class="btn jbtn" id="chJumpBtn">跳</button></div>` : ''}
-            <div class="seg mini" id="sortSeg">
-              <button data-o="asc" class="${order === 'asc' ? 'on' : ''}">正序</button>
-              <button data-o="desc" class="${order === 'desc' ? 'on' : ''}">倒序</button>
+            <div class="seg mini" id="sortSeg" role="group" aria-label="章节排序">
+              <button data-o="asc" class="${order === 'asc' ? 'on' : ''}" aria-pressed="${order === 'asc'}">正序</button>
+              <button data-o="desc" class="${order === 'desc' ? 'on' : ''}" aria-pressed="${order === 'desc'}">倒序</button>
             </div>
           </div>
         </div>
@@ -197,7 +198,7 @@ import { parseTarget } from './views.js';
       save(LS.order, b.dataset.o);
       const box = document.getElementById('chlist');
       if (box) box.innerHTML = chapterCells(comic, b.dataset.o);
-      seg.querySelectorAll('[data-o]').forEach((x) => x.classList.toggle('on', x.dataset.o === b.dataset.o));
+      setPressed(seg.querySelectorAll('[data-o]'), b);
       toast(b.dataset.o === 'desc' ? '已切到倒序：最新一话在最前' : '已切到正序：第 1 话在最前');
     };
 
@@ -252,7 +253,7 @@ import { parseTarget } from './views.js';
       </div>`;
     document.body.appendChild(mask);
 
-    const close = () => mask.remove();
+    const close = openDialog(mask);
     mask.onclick = (e) => { if (e.target === mask) close(); };
     mask.querySelector('#swClose').onclick = close;
 

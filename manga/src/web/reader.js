@@ -12,6 +12,7 @@ import { markRead } from './history.js';
 import { runtime } from './runtime.js';
 import { createReaderDebug } from './debug.js';
 import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline.js';
+import { openDialog, setPressed } from './a11y.js';
 
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -669,6 +670,9 @@ import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline
     const onKey = (e) => {
       const tag = e.target && e.target.tagName;
       if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+      // 弹层开着时按键归弹层：Esc 是「关掉设置」，不该顺带把整章退回目录页；
+      // 方向键同理，读者在弹层里翻页会把底下的章节换掉。
+      if (document.querySelector('.mask')) return;
       if (e.key === 'ArrowLeft') { if (prevId) { e.preventDefault(); go(prevId); } }
       else if (e.key === 'ArrowRight') { if (nextId) { e.preventDefault(); go(nextId); } }
       else if (e.key === 'Escape') { location.hash = '#/c/' + src + '/' + comicId; }
@@ -753,7 +757,8 @@ import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline
         <div class="chsheet">${chs.map((c) => `<button class="ch${c.id === chapterId ? ' cur' : ''}" data-cid="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
       </div>`;
       document.body.appendChild(m);
-      const close = () => m.remove();
+      // 打开时直接聚焦「当前在看的那一话」：它已经滚到视口中央，读屏也从这个位置念
+      const close = openDialog(m, { initial: '.ch.cur' });
       m.addEventListener('click', (e) => { if (e.target === m) close(); });
       m.querySelector('.close').onclick = close;
       m.querySelectorAll('[data-cid]').forEach((b) => {
@@ -795,43 +800,43 @@ import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline
     applyLook();
 
     const openSet = () => {
-      const seg = (key, cur, items) => `<div class="seg" data-seg="${key}">${
-        items.map(([k, t]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+      const seg = (key, cur, items, label) => `<div class="seg" data-seg="${key}" role="group" aria-label="${label}">${
+        items.map(([k, t]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}" aria-pressed="${cur === k}">${t}</button>`).join('')}</div>`;
       const m = document.createElement('div');
       m.className = 'mask';
       m.innerHTML = `<div class="sheet">
         <button class="btn close">关闭</button>
         <h3>阅读设置</h3>
         <div class="setrow"><span>图片线路</span>${seg('line', imgLine(),
-          [[PROXY, '站内代理'], [DIRECT, '直连图床']])}</div>
+          [[PROXY, '站内代理'], [DIRECT, '直连图床']], '图片线路')}</div>
         <div class="setnote">实验项。直连少一跳、直奔图床，但没有边缘缓存，速度看你和图床之间的线路；
           哪张直连取不到会自动退回代理，不用手动切。</div>
         <div class="setrow"><span>图片宽度</span>${seg('rw', rw,
-          [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']])}</div>
+          [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']], '图片宽度')}</div>
         <div class="setrow"><span>阅读背景</span>${seg('bg', rbg,
-          [['dark', '深蓝'], ['black', '纯黑'], ['paper', '米白']])}</div>
+          [['dark', '深蓝'], ['black', '纯黑'], ['paper', '米白']], '阅读背景')}</div>
       </div>`;
       document.body.appendChild(m);
-      const close = () => m.remove();
+      const close = openDialog(m, { label: '阅读设置' });
       m.addEventListener('click', (e) => { if (e.target === m) close(); });
       m.querySelector('.close').onclick = close;
       m.querySelectorAll('[data-seg="line"] button').forEach((b) => {
         b.onclick = () => {
-          m.querySelectorAll('[data-seg="line"] button').forEach((x) => x.classList.toggle('on', x === b));
+          setPressed(m.querySelectorAll('[data-seg="line"] button'), b);
           switchLine(b.dataset.k);
         };
       });
       m.querySelectorAll('[data-seg="rw"] button').forEach((b) => {
         b.onclick = () => {
           rw = b.dataset.k; save('mk.rw', rw);
-          m.querySelectorAll('[data-seg="rw"] button').forEach((x) => x.classList.toggle('on', x === b));
+          setPressed(m.querySelectorAll('[data-seg="rw"] button'), b);
           applyLook(); updateSlider();
         };
       });
       m.querySelectorAll('[data-seg="bg"] button').forEach((b) => {
         b.onclick = () => {
           rbg = b.dataset.k; save('mk.rbg', rbg);
-          m.querySelectorAll('[data-seg="bg"] button').forEach((x) => x.classList.toggle('on', x === b));
+          setPressed(m.querySelectorAll('[data-seg="bg"] button'), b);
           applyLook();
         };
       });

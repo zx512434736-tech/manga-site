@@ -96,6 +96,10 @@
   .mask{position:fixed;inset:0;z-index:60;background:rgba(4,6,12,.72);
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
     display:flex;align-items:flex-start;justify-content:center;padding:7vh 16px 40px;overflow:auto}
+  /* 弹层打开时会被 openDialog 聚焦（tabindex=-1）：焦点环画在内容块上，
+     整个遮罩描一圈边看着像渲染错误。键盘用户仍能看出「焦点在这个弹层里」。 */
+  .mask:focus{outline:none}
+  .mask:focus-visible .sheet{outline:2px solid var(--acc);outline-offset:3px}
   .sheet{position:relative;width:min(780px,100%);background:rgba(10,14,26,.94);border:1px solid var(--line);
     border-radius:20px;padding:20px 20px 22px;box-shadow:0 30px 80px rgba(0,0,0,.6);
     -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
@@ -446,6 +450,8 @@
     justify-content:center;gap:2px;font-size:10px;color:var(--dim)}
   .tabbar .on{color:var(--acc)}
   .tabbar svg{width:19px;height:19px}
+  /* 焦点环内缩加圆角：这几格是等分的整块，默认的 2px 外扩矩形会压到相邻 Tab 上 */
+  .tabbar a:focus-visible,.tabbar button:focus-visible{outline-offset:-4px;border-radius:12px}
 
   @media (max-width:640px){
     .wrap{padding:18px 14px 92px}
@@ -484,7 +490,9 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="toast"></div>
+<!-- role=status + aria-live：toast 是靠改 textContent 显示的一句话，
+     读屏不会主动念。加了礼貌播报，收藏成功、换源失败这类反馈才不只是「看得见」。 -->
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script>
 /* 本文件由 tools/build-page.mjs 从 src/web/ 生成，请勿直接编辑。
    改前端代码请改 src/web/ 下的模块，然后 npm run build。 */

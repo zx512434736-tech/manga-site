@@ -96,6 +96,10 @@
   .mask{position:fixed;inset:0;z-index:60;background:rgba(4,6,12,.72);
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
     display:flex;align-items:flex-start;justify-content:center;padding:7vh 16px 40px;overflow:auto}
+  /* 弹层打开时会被 openDialog 聚焦（tabindex=-1）：焦点环画在内容块上，
+     整个遮罩描一圈边看着像渲染错误。键盘用户仍能看出「焦点在这个弹层里」。 */
+  .mask:focus{outline:none}
+  .mask:focus-visible .sheet{outline:2px solid var(--acc);outline-offset:3px}
   .sheet{position:relative;width:min(780px,100%);background:rgba(10,14,26,.94);border:1px solid var(--line);
     border-radius:20px;padding:20px 20px 22px;box-shadow:0 30px 80px rgba(0,0,0,.6);
     -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
@@ -446,6 +450,8 @@
     justify-content:center;gap:2px;font-size:10px;color:var(--dim)}
   .tabbar .on{color:var(--acc)}
   .tabbar svg{width:19px;height:19px}
+  /* 焦点环内缩加圆角：这几格是等分的整块，默认的 2px 外扩矩形会压到相邻 Tab 上 */
+  .tabbar a:focus-visible,.tabbar button:focus-visible{outline-offset:-4px;border-radius:12px}
 
   @media (max-width:640px){
     .wrap{padding:18px 14px 92px}
@@ -484,7 +490,9 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="toast"></div>
+<!-- role=status + aria-live：toast 是靠改 textContent 显示的一句话，
+     读屏不会主动念。加了礼貌播报，收藏成功、换源失败这类反馈才不只是「看得见」。 -->
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script>
 /* 本文件由 tools/build-page.mjs 从 src/web/ 生成，请勿直接编辑。
    改前端代码请改 src/web/ 下的模块，然后 npm run build。 */
@@ -1199,6 +1207,88 @@
     }
   }
 
+  // src/web/a11y.js
+  var FOCUSABLE = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])'
+  ].join(",");
+  var focusablesIn = (box) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
+  var open = [];
+  function onKey(e) {
+    const top = open[open.length - 1];
+    if (!top) return;
+    if (e.key === "Escape") {
+      if (e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      top.close();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const list = focusablesIn(top.mask);
+    if (!list.length) {
+      e.preventDefault();
+      top.mask.focus();
+      return;
+    }
+    const first = list[0];
+    const last = list[list.length - 1];
+    const cur = document.activeElement;
+    if (!cur || !top.mask.contains(cur)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+      return;
+    }
+    if (e.shiftKey && cur === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && cur === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  function openDialog(mask, opts = {}) {
+    const h3 = mask.querySelector("h3");
+    const label = String(opts.label || h3 && h3.textContent || "对话框").trim();
+    const prev = document.activeElement;
+    mask.setAttribute("role", "dialog");
+    mask.setAttribute("aria-modal", "true");
+    mask.setAttribute("aria-label", label);
+    mask.tabIndex = -1;
+    let done = false;
+    const entry = { mask, close: () => close() };
+    function close() {
+      if (done) return;
+      done = true;
+      const i = open.indexOf(entry);
+      if (i >= 0) open.splice(i, 1);
+      if (!open.length) {
+        document.removeEventListener("keydown", onKey, true);
+        if (APP) APP.removeAttribute("aria-hidden");
+      }
+      mask.remove();
+      if (prev && prev !== document.body && document.contains(prev)) prev.focus();
+      if (opts.onClose) opts.onClose();
+    }
+    open.push(entry);
+    document.addEventListener("keydown", onKey, true);
+    if (APP && open.length === 1) APP.setAttribute("aria-hidden", "true");
+    const target = opts.initial && mask.querySelector(opts.initial) || mask;
+    target.focus();
+    return close;
+  }
+  function setPressed(buttons, active) {
+    Array.from(buttons).forEach((b) => {
+      const on = b === active;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   // src/web/backup.js
   function exportShelf() {
     const books = shelf();
@@ -1269,7 +1359,7 @@
         <div class="sub" id="bkTip">上次同步：${esc(syncAgo())}</div>
       </div>`;
     document.body.appendChild(m);
-    const close = () => m.remove();
+    const close = openDialog(m);
     m.addEventListener("click", (e) => {
       if (e.target === m) close();
     });
@@ -1302,17 +1392,18 @@
   // src/web/nav.js
   function navHtml(active, q) {
     const on = (k) => active === k ? " on" : "";
+    const cur = (k) => active === k ? ' aria-current="page"' : "";
     return `
-    <nav class="nav">
+    <nav class="nav" aria-label="站点">
       <div class="nav-in">
         <a class="brand" href="#/"><span class="mark">栈</span><b>漫栈</b></a>
         <div class="nav-tabs">
-          <a href="#/" class="${on("home").trim()}">书架</a>
-          <a href="#/u" class="${on("updates").trim()}">最近更新</a>
+          <a href="#/" class="${on("home").trim()}"${cur("home")}>书架</a>
+          <a href="#/u" class="${on("updates").trim()}"${cur("updates")}>最近更新</a>
         </div>
         <div class="nav-search">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="navQ" value="${esc(q || "")}" placeholder="搜漫画名，或粘地址" autocomplete="off" spellcheck="false" />
+          <input id="navQ" value="${esc(q || "")}" placeholder="搜漫画名，或粘地址" aria-label="搜漫画名，或粘漫画页地址" autocomplete="off" spellcheck="false" />
           <button type="button" class="nav-go" id="navGo">搜索</button>
         </div>
         <button type="button" class="nav-ico" id="navSearchIcon" aria-label="搜索">
@@ -1321,18 +1412,19 @@
       </div>
     </nav>
     <div class="msearch" id="msearch">
-      <input id="mQ" value="${esc(q || "")}" placeholder="搜漫画名，或粘地址" autocomplete="off" spellcheck="false" />
+      <input id="mQ" value="${esc(q || "")}" placeholder="搜漫画名，或粘地址" aria-label="搜漫画名，或粘漫画页地址" autocomplete="off" spellcheck="false" />
       <button id="mGo">搜索</button>
     </div>`;
   }
   function tabbarHtml(active) {
     const on = (k) => active === k ? ' class="on"' : "";
+    const cur = (k) => active === k ? ' aria-current="page"' : "";
     return `
-    <div class="tabbar">
-      <a href="#/"${on("home")}>
+    <nav class="tabbar" aria-label="快捷入口">
+      <a href="#/"${on("home")}${cur("home")}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>
         <span>书架</span></a>
-      <a href="#/u"${on("updates")}>
+      <a href="#/u"${on("updates")}${cur("updates")}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
         <span>更新</span></a>
       <button type="button" id="tabSearch"${on("search")}>
@@ -1341,7 +1433,7 @@
       <button type="button" id="tabBackup">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         <span>备份</span></button>
-    </div>`;
+    </nav>`;
   }
   function bindNav(onSearch) {
     const navQ = document.getElementById("navQ");
@@ -1613,10 +1705,11 @@
       </div>`;
     document.body.appendChild(m);
     let objUrl = "";
-    const close = () => {
-      m.remove();
-      if (objUrl) URL.revokeObjectURL(objUrl);
-    };
+    const close = openDialog(m, {
+      onClose: () => {
+        if (objUrl) URL.revokeObjectURL(objUrl);
+      }
+    });
     m.addEventListener("click", (e) => {
       if (e.target === m) close();
     });
@@ -1770,9 +1863,9 @@
           <h2 class="sec">章节（${chs.length}）</h2>
           <div class="chsec-r">
             ${chs.length > 100 ? `<div class="jumpbox"><input id="chJump" class="jump" type="number" inputmode="numeric" min="1" placeholder="跳到第几话" aria-label="跳到第几话"><button class="btn jbtn" id="chJumpBtn">跳</button></div>` : ""}
-            <div class="seg mini" id="sortSeg">
-              <button data-o="asc" class="${order === "asc" ? "on" : ""}">正序</button>
-              <button data-o="desc" class="${order === "desc" ? "on" : ""}">倒序</button>
+            <div class="seg mini" id="sortSeg" role="group" aria-label="章节排序">
+              <button data-o="asc" class="${order === "asc" ? "on" : ""}" aria-pressed="${order === "asc"}">正序</button>
+              <button data-o="desc" class="${order === "desc" ? "on" : ""}" aria-pressed="${order === "desc"}">倒序</button>
             </div>
           </div>
         </div>
@@ -1824,7 +1917,7 @@
       save(LS.order, b.dataset.o);
       const box = document.getElementById("chlist");
       if (box) box.innerHTML = chapterCells(comic, b.dataset.o);
-      seg.querySelectorAll("[data-o]").forEach((x) => x.classList.toggle("on", x.dataset.o === b.dataset.o));
+      setPressed(seg.querySelectorAll("[data-o]"), b);
       toast(b.dataset.o === "desc" ? "已切到倒序：最新一话在最前" : "已切到正序：第 1 话在最前");
     };
     const jump = document.getElementById("chJump");
@@ -1876,7 +1969,7 @@
         </div>
       </div>`;
     document.body.appendChild(mask);
-    const close = () => mask.remove();
+    const close = openDialog(mask);
     mask.onclick = (e) => {
       if (e.target === mask) close();
     };
@@ -2098,8 +2191,8 @@
       </div>`;
     }).join("");
     const seg = [
-      `<button data-f="all" class="${filter === "all" ? "on" : ""}">全部</button>`,
-      ...ALL.map((k) => `<button data-f="${k}" class="${filter === k ? "on" : ""}">${esc(SOURCES[k].label)}</button>`)
+      `<button data-f="all" class="${filter === "all" ? "on" : ""}" aria-pressed="${filter === "all"}">全部</button>`,
+      ...ALL.map((k) => `<button data-f="${k}" class="${filter === k ? "on" : ""}" aria-pressed="${filter === k}">${esc(SOURCES[k].label)}</button>`)
     ].join("");
     APP.innerHTML = `
       ${navHtml(searching ? "search" : "home", q)}
@@ -2131,7 +2224,7 @@
                   <button class="kebab" id="moreBtn" title="书架备份">⋯</button>
                 </div>
               </div>
-             ${ALL.length > 1 ? `<div class="seg chips" id="seg">${seg}</div>` : ""}
+             ${ALL.length > 1 ? `<div class="seg chips" id="seg" role="group" aria-label="按来源筛选">${seg}</div>` : ""}
              <div class="grid">${cards || `<div class="empty">${onlyNew ? "没有检测到更新的作品。" : "书架是空的。上面搜漫画名，或粘一个漫画详情页地址。"}</div>`}</div>
              ${orphan.length && filter === "all" ? `<h2 class="sec">来源已下线（${orphan.length}）</h2>
                   <div class="grid">${orphan.map((c) => `
@@ -2317,8 +2410,8 @@
         <header class="hdr">
           <h1>最近更新</h1>
           <div class="tools">
-            <div class="seg" id="useg">
-              ${FEED_SRCS.map((k) => `<button data-f="${k}" class="${filter === k ? "on" : ""}">${esc(SOURCES[k].label)}</button>`).join("")}
+            <div class="seg" id="useg" role="group" aria-label="按来源筛选">
+              ${FEED_SRCS.map((k) => `<button data-f="${k}" class="${filter === k ? "on" : ""}" aria-pressed="${filter === k}">${esc(SOURCES[k].label)}</button>`).join("")}
             </div>
           </div>
         </header>
@@ -2894,7 +2987,7 @@
         if (el.textContent === msg) el.textContent = "";
       }, 2500);
     }
-    function open() {
+    function open2() {
       if (panel) return;
       panel = document.createElement("div");
       panel.className = "mkdbg";
@@ -2928,7 +3021,7 @@
     }
     function toggle() {
       if (panel) close();
-      else open();
+      else open2();
     }
     document.addEventListener("keydown", (e) => {
       if (e.ctrlKey && e.shiftKey && (e.key === "D" || e.key === "d")) {
@@ -2936,7 +3029,7 @@
         toggle();
       }
     });
-    return { note, waitMs, stateOf, open, close, toggle, isOpen: () => !!panel, snapshot };
+    return { note, waitMs, stateOf, open: open2, close, toggle, isOpen: () => !!panel, snapshot };
   }
 
   // src/web/reader.js
@@ -3482,9 +3575,10 @@
       persist();
       location.hash = "#/r/" + src + "/" + comicId + "/" + id;
     };
-    const onKey = (e) => {
+    const onKey2 = (e) => {
       const tag = e.target && e.target.tagName;
       if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
+      if (document.querySelector(".mask")) return;
       if (e.key === "ArrowLeft") {
         if (prevId) {
           e.preventDefault();
@@ -3581,7 +3675,7 @@
         <div class="chsheet">${chs.map((c) => `<button class="ch${c.id === chapterId ? " cur" : ""}" data-cid="${esc(c.id)}">${esc(c.name)}</button>`).join("")}</div>
       </div>`;
       document.body.appendChild(m);
-      const close = () => m.remove();
+      const close = openDialog(m, { initial: ".ch.cur" });
       m.addEventListener("click", (e) => {
         if (e.target === m) close();
       });
@@ -3626,7 +3720,7 @@
     };
     applyLook();
     const openSet = () => {
-      const seg = (key, cur, items) => `<div class="seg" data-seg="${key}">${items.map(([k, t]) => `<button data-k="${k}" class="${cur === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+      const seg = (key, cur, items, label) => `<div class="seg" data-seg="${key}" role="group" aria-label="${label}">${items.map(([k, t]) => `<button data-k="${k}" class="${cur === k ? "on" : ""}" aria-pressed="${cur === k}">${t}</button>`).join("")}</div>`;
       const m = document.createElement("div");
       m.className = "mask";
       m.innerHTML = `<div class="sheet">
@@ -3635,30 +3729,33 @@
         <div class="setrow"><span>图片线路</span>${seg(
         "line",
         imgLine(),
-        [[PROXY, "站内代理"], [DIRECT, "直连图床"]]
+        [[PROXY, "站内代理"], [DIRECT, "直连图床"]],
+        "图片线路"
       )}</div>
         <div class="setnote">实验项。直连少一跳、直奔图床，但没有边缘缓存，速度看你和图床之间的线路；
           哪张直连取不到会自动退回代理，不用手动切。</div>
         <div class="setrow"><span>图片宽度</span>${seg(
         "rw",
         rw,
-        [["narrow", "窄"], ["normal", "标准"], ["wide", "宽"]]
+        [["narrow", "窄"], ["normal", "标准"], ["wide", "宽"]],
+        "图片宽度"
       )}</div>
         <div class="setrow"><span>阅读背景</span>${seg(
         "bg",
         rbg,
-        [["dark", "深蓝"], ["black", "纯黑"], ["paper", "米白"]]
+        [["dark", "深蓝"], ["black", "纯黑"], ["paper", "米白"]],
+        "阅读背景"
       )}</div>
       </div>`;
       document.body.appendChild(m);
-      const close = () => m.remove();
+      const close = openDialog(m, { label: "阅读设置" });
       m.addEventListener("click", (e) => {
         if (e.target === m) close();
       });
       m.querySelector(".close").onclick = close;
       m.querySelectorAll('[data-seg="line"] button').forEach((b) => {
         b.onclick = () => {
-          m.querySelectorAll('[data-seg="line"] button').forEach((x) => x.classList.toggle("on", x === b));
+          setPressed(m.querySelectorAll('[data-seg="line"] button'), b);
           switchLine(b.dataset.k);
         };
       });
@@ -3666,7 +3763,7 @@
         b.onclick = () => {
           rw = b.dataset.k;
           save("mk.rw", rw);
-          m.querySelectorAll('[data-seg="rw"] button').forEach((x) => x.classList.toggle("on", x === b));
+          setPressed(m.querySelectorAll('[data-seg="rw"] button'), b);
           applyLook();
           updateSlider();
         };
@@ -3675,7 +3772,7 @@
         b.onclick = () => {
           rbg = b.dataset.k;
           save("mk.rbg", rbg);
-          m.querySelectorAll('[data-seg="bg"] button').forEach((x) => x.classList.toggle("on", x === b));
+          setPressed(m.querySelectorAll('[data-seg="bg"] button'), b);
           applyLook();
         };
       });
@@ -3724,7 +3821,7 @@
       };
     }
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey2);
     window.addEventListener("wheel", onIntent, { passive: true });
     window.addEventListener("touchstart", onIntent, { passive: true });
     const onVis = () => {
@@ -3762,7 +3859,7 @@
       reader.removeEventListener("pointerdown", onTapDown);
       reader.removeEventListener("pointerup", onTapUp);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey2);
       window.removeEventListener("resize", invalidateTops);
       window.removeEventListener("wheel", onIntent);
       window.removeEventListener("touchstart", onIntent);

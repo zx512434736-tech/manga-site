@@ -8,6 +8,7 @@ import { toast, SOURCES } from './env.js';
 import { shelf } from './shelf.js';
 import { syncNow, syncAgo } from './sync.js';
 import { viewHome } from './views.js';
+import { openDialog } from './a11y.js';
 
   /* ---- 书架备份：导出/导入 JSON，清缓存或换设备时不用重新加书 ---- */
 
@@ -83,7 +84,7 @@ import { viewHome } from './views.js';
         <div class="sub" id="bkTip">上次同步：${esc(syncAgo())}</div>
       </div>`;
     document.body.appendChild(m);
-    const close = () => m.remove();
+    const close = openDialog(m);
     m.addEventListener('click', (e) => { if (e.target === m) close(); });
     m.querySelector('.close').onclick = close;
     m.querySelector('#bkExp').onclick = exportShelf;
