@@ -608,7 +608,7 @@ const UPD_CONCURRENCY = 10; // 单次批量内同时在跑的上游请求数（�
 /** 单部漫画的更新摘要；失败也返回结构，让前端只跳过这一部 */
 async function comicSummary(src, id, ctx) {
   /* 缓存键带 v2：2026-12-10 修掉 comicSummary 漏 await 的 bug 之前，
-   * 接口类源（wmanhua/tibiu）的摘要一律被写成了「已下架」并缓存 15 分钟。
+   * 接口类源（wmanhua）的摘要一律被写成了「已下架」并缓存 15 分钟。
    * 换键版本让那批脏结果立刻作废，不用等自然过期。 */
   const ck = new Request(
     `https://manga-cache.internal/upd?v2&${await cacheTag()}&src=${src.key}&id=${id}`
@@ -628,7 +628,9 @@ async function comicSummary(src, id, ctx) {
     } else {
       const text = await res.text();
       await markHealth(src, 'comic', 'ok', '');
-      const data = parseComic(src, text, id);
+      // 必须 await：目录要二次接口的源（API 类）parseComic 返回的是 Promise，
+      // 漏掉 await 会读到 undefined → total 0 → 被当成「作品已下架」。
+      const data = await parseComic(src, text, id);
       const chs = data.chapters || [];
       // 用「话号」而不是章节数组长度：源站重复上传会让长度 ±1 抖动。
       // 以目录最后一话（=最新话）为准，而不是全表最大值：有的站会把番外/试看版
@@ -650,7 +652,10 @@ async function comicSummary(src, id, ctx) {
   }
 
   if (ctx && ctx.waitUntil) {
-    const ttl = out.error ? 120 : UPD_TTL;
+    /* 失败只留 2 分钟；「已下架」也只留 5 分钟。
+     * 源站维护期经常整站回 404 一阵子，按 15 分钟缓存会让书架角标挂着「已下架」很久，
+     * 看起来像书架里的书被删了 —— 这个错觉比多问一次源站贵得多。 */
+    const ttl = out.error ? 120 : out.dead ? 300 : UPD_TTL;
     ctx.waitUntil(
       caches.default.put(
         ck,
