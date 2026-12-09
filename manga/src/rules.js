@@ -204,11 +204,6 @@ export const RULES = {
       chapter: (id, comicId) => `/chapter/${encodeURIComponent(comicId)}/${encodeURIComponent(id)}`,
       // GET，返回 { code: 1, data: [{ id, name, pnum, addtime, vip }] }，旧→新
       chaptersApi: (id) => `/index.php/api/comic/chapter?mid=${encodeURIComponent(id)}`,
-      // 搜索：GET JSON { code:1, data:[{ id, name, pic, author, chapter_name, addtime }] }
-      // 每页固定 10 条，命中按热度和正文相关性排，不保证同名条目在第一屏
-      search: (q) => `/index.php/api/data/search?key=${encodeURIComponent(q)}&page=1`,
-      // 更新榜：首页数据接口里的 data.latest 就是首页那块「最近更新」（12 条，带最新话和时间）
-      recent: '/index.php/api/homepagedata',
     },
     comic: {
       title: /"name"\s*:\s*"([^"]*)"/,
@@ -242,34 +237,6 @@ export const RULES = {
           );
         }
         return { images, title: (cfg && cfg.chapterName) || '' };
-      },
-    },
-    /* 这两个是「JSON 接口版」规则：不给 item 切块正则，只声明字段名。
-     * 看 TIBIU 与其他源的区别：别家搜索结果是一堆 <article>，要按 item 切；
-     * 它直接回 JSON 数组，逐字段取值即可（解析在 parseSearchJson）。
-     * coverAlt：pic 偶尔为空，接口里还有 picxa/picx 两个备用字段，按顺序兜底。 */
-    search: {
-      json: {
-        list: 'data',
-        id: 'id',
-        title: 'name',
-        author: 'author',
-        cover: 'pic',
-        coverAlt: ['picxa', 'picx'],
-        latest: 'chapter_name',
-        time: 'addtime',
-      },
-    },
-    recent: {
-      json: {
-        list: 'data.latest',
-        id: 'id',
-        title: 'name',
-        author: 'author',
-        cover: 'pic',
-        coverAlt: ['picxa', 'picx'],
-        latest: 'latest_chapter_name',
-        time: 'addtime',
       },
     },
   },
@@ -389,80 +356,9 @@ export function pick(text, re) {
   return String(m[1] !== undefined ? m[1] : m[0]).trim();
 }
 
-/** 点号路径取值：'data.latest' → j.data.latest；中途断掉就返回 undefined */
-function pathGet(obj, path) {
-  return String(path)
-    .split('.')
-    .reduce((a, k) => (a == null ? a : a[k]), obj);
-}
-
-/** 秒级时间戳 → 「12-09 18:41」（按东八区，和源站显示一致）。
- *  已经是人话字符串的原样返回，别把「3分钟前」这种字段改坏。 */
-function fmtStamp(v) {
-  if (v == null || v === '') return '';
-  if (typeof v === 'string' && /\D/.test(v)) return v;
-  const n = Number(v);
-  if (!n) return '';
-  const d = new Date((n > 1e12 ? n : n * 1000) + 8 * 3600 * 1000);
-  const p = (x) => String(x).padStart(2, '0');
-  return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
-}
-
-/**
- * JSON 接口版的结果解析（TIBIU 这类源）。
- *
- * 和 HTML 版的目标一致：产出 { id, title, author, latest, time?, cover }，
- * 只是取值方式从「正则抠 HTML」换成「按字段名读对象」。
- *
- * 几个坑：
- *  - 封面首选 pic，空的时候退回 coverAlt 里的备用字段；站点自己的
- *    /empty.png 占位图不能当封面（不在图片代理白名单里，前端会 403），按空处理。
- *  - latest 各家写法不同（TIBIU 搜索给 chapter_name，更新榜给 latest_chapter_name），
- *    由规则指定字段名，这里不猜。
- *  - 顺序保持接口原序：源站的排序（热度/相关度）比我们二次排更靠谱。
- */
-function parseSearchJson(text, j) {
-  let root = null;
-  try {
-    root = JSON.parse(text);
-  } catch {
-    return [];
-  }
-  const list = pathGet(root, j.list);
-  if (!Array.isArray(list)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const it of list) {
-    if (!it || typeof it !== 'object') continue;
-    if (j.filter && !j.filter(it)) continue;
-    const id = String(it[j.id] == null ? '' : it[j.id]).trim();
-    if (!id || seen.has(id)) continue;
-    let cover = '';
-    for (const k of [j.cover, ...(j.coverAlt || [])]) {
-      const v = k ? String(it[k] || '').trim() : '';
-      if (v && !/\/empty\.png$/i.test(v)) {
-        cover = v;
-        break;
-      }
-    }
-    seen.add(id);
-    out.push({
-      id,
-      title: unesc(String(it[j.title] || '')),
-      author: unesc(String((j.author && it[j.author]) || '')),
-      latest: unesc(String((j.latest && it[j.latest]) || '')),
-      ...(j.time ? { time: fmtStamp(it[j.time]) } : {}),
-      cover,
-    });
-  }
-  return out;
-}
-
-/** 规则驱动的搜索结果解析：先按 item 切卡片，再在卡片里逐字段取值。
- *  「JSON 接口版」的源（写了 search.json）走另一条路，见 parseSearchJson。 */
+/** 规则驱动的搜索结果解析：先按 item 切卡片，再在卡片里逐字段取值 */
 export function parseSearchByRule(text, rule) {
   const s = rule.search || {};
-  if (s.json) return parseSearchJson(text, s.json);
   const out = [];
   if (!s.item) return out;
   const seen = new Set();
