@@ -645,8 +645,11 @@ const UPD_CONCURRENCY = 10; // 单次批量内同时在跑的上游请求数（�
 
 /** 单部漫画的更新摘要；失败也返回结构，让前端只跳过这一部 */
 async function comicSummary(src, id, ctx) {
+  /* 缓存键带 v2：2026-12-10 修掉 comicSummary 漏 await 的 bug 之前，
+   * 接口类源（wmanhua/tibiu）的摘要一律被写成了「已下架」并缓存 15 分钟。
+   * 换键版本让那批脏结果立刻作废，不用等自然过期。 */
   const ck = new Request(
-    `https://manga-cache.internal/upd?${await cacheTag()}&src=${src.key}&id=${id}`
+    `https://manga-cache.internal/upd?v2&${await cacheTag()}&src=${src.key}&id=${id}`
   );
   const hit = await caches.default.match(ck);
   if (hit) return await hit.json();
