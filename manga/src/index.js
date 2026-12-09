@@ -808,7 +808,9 @@ async function recentOne(src, ctx, useCache = true) {
  * 更新榜没必要让读者等源站：Cron 每 10 分钟抓一遍写进 KV，接口只读 KV，毫秒级返回。
  * 某个源这次抓失败就沿用上一份快照并标 stale，不至于整块消失。
  */
-const FEED_KEY = 'feed:recent:v1';
+/* v2：2026-12-10 晚 TIBIU 从旁路源改成正式源（进了更新榜），旧快照里没有它这一组，
+ * 让所有读者看见「这个源还没有快照，等下一次定时抓取」不如直接重抓一次。 */
+const FEED_KEY = 'feed:recent:v2';
 
 async function buildFeed(env) {
   const srcs = Object.values(SOURCES).filter((s) => !s.noFeed && getRule(s).recent && pathsOf(s).recent);

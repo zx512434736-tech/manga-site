@@ -41,8 +41,13 @@
  *   章节图在页面内埋的 comicReaderConfig JSON 里，图床 s3-aws.tibiu.xyz 是**明文**且不校验
  *   Referer（漫蛙原站那套 AES + 域名池它已经转存时解掉了）。
  *   但它限流很硬：连发约 20 个请求就直接 RST（不是 429），首页和搜索页尤其脆弱。
- *   所以定位成**旁路源**：searchable=false + noFeed=true，不进聚合搜索、不进更新榜、
- *   不参与定时抓取，只在「粘地址进书架 / 从书架打开」时按需读一次。
+ *   2026-12-10 晚：摸到它的接口命名空间（data/book/homepagedata/rankdata）后补全了能力——
+ *   搜索走 /index.php/api/data/search?key=，更新榜走 /index.php/api/homepagedata 的
+ *   data.latest（就是首页那块「最近更新」，12 条带最新话和时间）。所以不再是纯旁路源，
+ *   重新加回聚合搜索与「最近更新」榜。
+ *   代价要记住：边缘是共享出口 IP，别人刷它也记在我们头上。任何「批量抓取」都会把自己
+ *   关在门外（回 RST 而不是 429），所以它只参与**用户主动触发**的低频请求：搜索（按查询词
+ *   缓存 10 分钟）、更新榜（Cron 每 10 分钟一次）、书架更新检查（15 分钟缓存）。
  *   它的封面和目录元数据都在页面 <title> 与 og:image 里，作者字段要靠接口才有，先留空。
  */
 
@@ -83,7 +88,6 @@ export const SOURCES = {
     urlMatch: /comic\.tibiu\.net\/(?:comic|chapter|index\.php\/api\/comic\/(?:detail|chapter)\?mid=)(\d+)/i,
     retry: 1,
     readable: true,
-    searchable: false,
-    noFeed: true,
+    searchable: true,
   },
 };

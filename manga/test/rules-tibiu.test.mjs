@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RULES, parseTibiuChapters, parseTibiuMeta } from '../src/rules.js';
+import { RULES, parseTibiuChapters, parseTibiuMeta, parseSearchByRule } from '../src/rules.js';
 
 /* TIBIU 的两个解析面：
  *  1. 目录接口 /index.php/api/comic/chapter?mid=   → { code, data:[{id,name,…}] }
@@ -109,4 +109,75 @@ test('tibiu 章节：JSON 块坏掉时按 "img":"…" 兜底', async () => {
 test('tibiu 章节：一页都没有时给空数组（页面是别的模板）', async () => {
   const out = await RULES.tibiu.chapter.images({ text: '<html><body>404</body></html>' });
   assert.deepEqual(out.images, []);
+});
+
+/* ---------- 搜索 / 更新榜：JSON 接口版规则 ----------
+ * 这两个能力 2026-12-10 晚才补上，是「换源到 TIBIU」「最近更新里有 TIBIU」的数据源。
+ * 锁三件事：字段映射对不对、占位封面有没有被当封面、时间戳有没有按东八区显示。 */
+
+const searchApi = (list) => JSON.stringify({ code: 1, msg: '漫画列表', data: list });
+
+test('tibiu 搜索：按字段名取值，id 一律转成字符串', () => {
+  const got = parseSearchByRule(
+    searchApi([
+      {
+        id: 53393,
+        name: '男子汉',
+        author: 'Ha Neulso',
+        pic: 'https://s3-aws.tibiu.xyz/dax/manwa/comic/cover/30904.jpg',
+        chapter_name: '第2季 第80话',
+        addtime: 1796810425,
+      },
+    ]),
+    RULES.tibiu
+  );
+  assert.equal(got.length, 1);
+  assert.equal(got[0].id, '53393');
+  assert.equal(got[0].title, '男子汉');
+  assert.equal(got[0].author, 'Ha Neulso');
+  assert.equal(got[0].latest, '第2季 第80话');
+  assert.equal(got[0].cover, 'https://s3-aws.tibiu.xyz/dax/manwa/comic/cover/30904.jpg');
+  assert.match(got[0].time, /^\d{2}-\d{2} \d{2}:\d{2}$/);
+});
+
+test('tibiu 搜索：pic 为空时退到 picxa，站点自己的 empty.png 不能当封面', () => {
+  const got = parseSearchByRule(
+    searchApi([
+      {
+        id: '1',
+        name: 'A',
+        pic: '',
+        picxa: 'https://s3-aws.tibiu.xyz/cover/1.webp',
+        picx: 'http://cache.tibiu.net/packs/mccms/empty.png',
+      },
+      { id: '2', name: 'B', pic: '', picxa: '', picx: 'http://cache.tibiu.net/packs/mccms/empty.png' },
+    ]),
+    RULES.tibiu
+  );
+  assert.equal(got[0].cover, 'https://s3-aws.tibiu.xyz/cover/1.webp');
+  assert.equal(got[1].cover, '');
+});
+
+test('tibiu 更新榜：取 data.latest，最新话字段是 latest_chapter_name', () => {
+  const got = parseSearchByRule(
+    JSON.stringify({
+      code: 1,
+      data: {
+        latest: [
+          { id: 81484, name: '我珍贵的军营日记', author: '호각', pic: 'https://s3-aws.tibiu.xyz/x.webp', latest_chapter_name: '第10话', addtime: 1796810425 },
+        ],
+        ascension: [{ id: 472, name: '无根树', latest_chapter_name: '第105话' }],
+      },
+    }),
+    { search: RULES.tibiu.recent }
+  );
+  assert.equal(got.length, 1, '只认 latest 段，不要把 ascension 也当成更新');
+  assert.equal(got[0].title, '我珍贵的军营日记');
+  assert.equal(got[0].latest, '第10话');
+});
+
+test('tibiu 搜索/更新榜：被限流（HTML）或 code 0 时返回空数组，不抛错', () => {
+  assert.deepEqual(parseSearchByRule('<html>ECONNRESET</html>', RULES.tibiu), []);
+  assert.deepEqual(parseSearchByRule(JSON.stringify({ code: 0, data: [] }), RULES.tibiu), []);
+  assert.deepEqual(parseSearchByRule(JSON.stringify({ code: 1, data: {} }), RULES.tibiu), []);
 });
