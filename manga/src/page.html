@@ -81,14 +81,6 @@
   .chsec{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:34px 0 14px;flex-wrap:wrap}
   .chsec .sec{margin:0}
   .chsec-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
-  .jumpbox{display:flex;align-items:center;gap:6px}
-  .jump{width:96px;padding:6px 10px;font:inherit;font-size:12px;border-radius:10px;
-    border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--ink);
-    -moz-appearance:textfield;appearance:textfield}
-  .jump::placeholder{color:var(--dim)}
-  .jump:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 3px rgba(94,234,212,.08)}
-  .jump::-webkit-outer-spin-button,.jump::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
-  .btn.jbtn{padding:6px 12px;font-size:12px;border-radius:10px}
   .seg.mini button{padding:3px 11px;font-size:12px}
   .smeta{font-weight:400;color:#6f7787;letter-spacing:0;margin-left:6px}
   .bad{color:#e0796b;font-weight:400}
@@ -180,9 +172,6 @@
   .ch.done::before{content:"✓ ";color:var(--ok)}
   .ch.cur{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.1);color:var(--acc);
     box-shadow:0 0 0 3px rgba(94,234,212,.08),0 8px 24px rgba(94,234,212,.12)}
-  /* 「跳到第 N 话」定位到的那一格闪一下，否则滚过去也看不出是哪一格 */
-  .ch.hit{border-color:rgba(167,139,250,.8);background:rgba(167,139,250,.18);color:#fff;
-    box-shadow:0 0 0 3px rgba(167,139,250,.14);transition:background .3s,border-color .3s}
 
   .pgbar{position:fixed;top:0;left:0;right:0;height:2px;z-index:30;transition:opacity .18s}
   body.ui-hidden .pgbar{opacity:0}
@@ -484,7 +473,6 @@
     .card .cmeta{padding:0 8px 8px;font-size:11px}
     .chsec{gap:8px}
     .chsec-r{gap:6px}
-    .jump{width:84px}
   }
 </style>
 </head>
@@ -705,30 +693,6 @@
   var unitDetail = (chs) => {
     const { unit, vol, chap } = unitStat(chs);
     return unit === "项" ? `${vol} 卷 + ${chap} 话` : "";
-  };
-  var chNo = (ch) => {
-    if (!ch) return null;
-    if (typeof ch.no === "number" && isFinite(ch.no)) return ch.no;
-    const n = noFromName(ch.name);
-    if (n != null) return n;
-    const m = /(\d{1,5})/.exec(String(ch.name || ""));
-    return m ? Number(m[1]) : null;
-  };
-  var jumpTarget = (chs, n) => {
-    const want = Number(n);
-    if (!want || !isFinite(want) || want < 0) return null;
-    let next = null;
-    let nextNo = Infinity;
-    for (const c of chs || []) {
-      const no = chNo(c);
-      if (no == null) continue;
-      if (no === want) return c;
-      if (no > want && no < nextNo) {
-        nextNo = no;
-        next = c;
-      }
-    }
-    return next;
   };
 
   // src/web/shelf.js
@@ -1864,7 +1828,6 @@
         <div class="chsec">
           <h2 class="sec">章节（${chs.length}）</h2>
           <div class="chsec-r">
-            ${chs.length > 100 ? `<div class="jumpbox"><input id="chJump" class="jump" type="number" inputmode="numeric" min="1" placeholder="跳到第几话" aria-label="跳到第几话"><button class="btn jbtn" id="chJumpBtn">跳</button></div>` : ""}
             <div class="seg mini" id="sortSeg" role="group" aria-label="章节排序">
               <button data-o="asc" class="${order === "asc" ? "on" : ""}" aria-pressed="${order === "asc"}">正序</button>
               <button data-o="desc" class="${order === "desc" ? "on" : ""}" aria-pressed="${order === "desc"}">倒序</button>
@@ -1922,36 +1885,6 @@
       setPressed(seg.querySelectorAll("[data-o]"), b);
       toast(b.dataset.o === "desc" ? "已切到倒序：最新一话在最前" : "已切到正序：第 1 话在最前");
     };
-    const jump = document.getElementById("chJump");
-    if (jump) {
-      const go = () => {
-        const n = Number(String(jump.value).replace(/[^\d]/g, ""));
-        if (!n) {
-          jump.focus();
-          return;
-        }
-        const t = jumpTarget(chs, n);
-        const el = t && document.querySelector('#chlist .ch[data-id="' + CSS.escape(String(t.id)) + '"]');
-        if (!el) {
-          const last = chs[chs.length - 1];
-          toast("没找到第 " + n + " 话；这本目录到「" + (last ? last.name : "?") + "」为止");
-          return;
-        }
-        jump.blur();
-        el.scrollIntoView({ block: "center", behavior: "smooth" });
-        el.classList.add("hit");
-        setTimeout(() => el.classList.remove("hit"), 2400);
-        if (t.name) toast("已定位到「" + t.name + "」");
-      };
-      jump.onkeydown = (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          go();
-        }
-      };
-      const jb = document.getElementById("chJumpBtn");
-      if (jb) jb.onclick = go;
-    }
   }
   function openSwitch(comic) {
     const others = ALL.filter((k) => k !== comic.src);

@@ -5,7 +5,7 @@
 import { APP, SOURCES, ALL, toast } from './env.js';
 import { openDialog, setPressed } from './a11y.js';
 import { load, save, LS, chOrder } from './store.js';
-import { esc, imgUrl, coverInner, itemKey, maxNoOf, unitOf, unitDetail, jumpTarget } from './text.js';
+import { esc, imgUrl, coverInner, itemKey, maxNoOf, unitOf, unitDetail } from './text.js';
 import { shelf, putOnShelf, markGone, sameBook } from './shelf.js';
 import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache, chapterUrl, warmChapter } from './api.js';
 import { updMap } from './updates.js';
@@ -132,7 +132,6 @@ import { parseTarget } from './views.js';
         <div class="chsec">
           <h2 class="sec">章节（${chs.length}）</h2>
           <div class="chsec-r">
-            ${chs.length > 100 ? `<div class="jumpbox"><input id="chJump" class="jump" type="number" inputmode="numeric" min="1" placeholder="跳到第几话" aria-label="跳到第几话"><button class="btn jbtn" id="chJumpBtn">跳</button></div>` : ''}
             <div class="seg mini" id="sortSeg" role="group" aria-label="章节排序">
               <button data-o="asc" class="${order === 'asc' ? 'on' : ''}" aria-pressed="${order === 'asc'}">正序</button>
               <button data-o="desc" class="${order === 'desc' ? 'on' : ''}" aria-pressed="${order === 'desc'}">倒序</button>
@@ -201,32 +200,6 @@ import { parseTarget } from './views.js';
       setPressed(seg.querySelectorAll('[data-o]'), b);
       toast(b.dataset.o === 'desc' ? '已切到倒序：最新一话在最前' : '已切到正序：第 1 话在最前');
     };
-
-    /* 目录超过 100 条时给一个「跳到第 N 话」。405 条的目录在手机上要划十几屏，
-     * 而读者常常是「电视看到第 900 话，回来接着看」——只能滚是这里最大的可用性缺陷。 */
-    const jump = document.getElementById('chJump');
-    if (jump) {
-      const go = () => {
-        const n = Number(String(jump.value).replace(/[^\d]/g, ''));
-        if (!n) { jump.focus(); return; }
-        const t = jumpTarget(chs, n);
-        const el = t && document.querySelector('#chlist .ch[data-id="' + CSS.escape(String(t.id)) + '"]');
-        if (!el) {
-          const last = chs[chs.length - 1];
-          toast('没找到第 ' + n + ' 话；这本目录到「' + (last ? last.name : '?') + '」为止');
-          return;
-        }
-        jump.blur();
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        el.classList.add('hit');
-        setTimeout(() => el.classList.remove('hit'), 2400);
-        // 落在最近一话上时说一声，免得读者以为跳偏了
-        if (t.name) toast('已定位到「' + t.name + '」');
-      };
-      jump.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-      const jb = document.getElementById('chJumpBtn');
-      if (jb) jb.onclick = go;
-    }
   }
 
   /* ---------------- 换源 ---------------- */
