@@ -303,26 +303,39 @@ async function fetchSource(src, path, init) {
 }
 
 /** 同样的兼容处理：连接层失败（DNS/超时/被拒）也变成结构化错误，
- *  上层一看就知道「是源站连不上 / 太久没响应」，而不是笼统的 internal 500 */
+ *  上层一看就知道「是源站连不上 / 太久没响应」，而不是笼统的 internal 500。
+ *
+ *  源可以在清单里写 retry: 1 —— 只对**连接层失败**重试一次，间隔 250ms。
+ *  镜像站（TIBIU）会把接连涌入的请求直接 RST，隔一下重发往往就通了；
+ *  超时不重试：那只会把 12 秒拖成 24 秒，而 Workers 整请求只有 30 秒额度。 */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function fetchSourceSafe(src, path, init) {
-  try {
-    return await fetchSource(src, path, init);
-  } catch (e) {
-    const detail = String((e && (e.detail || e.message)) || e);
-    const timeout = !!(e && e.timeout);
-    const err = new Error(`${src.label}${timeout ? '响应超时' : '连不上'}`);
-    err.fail = {
-      ok: false,
-      src: src.key,
-      label: src.label,
-      error: timeout ? 'source_timeout' : 'source_unreachable',
-      hint: timeout
-        ? `${src.label}超过 ${Math.round(SOURCE_TIMEOUT / 1000)} 秒没有响应，过一会儿再试，或换个源。`
-        : `${src.label}连不上（连接层失败）。可能是源站宕机，也可能是本站出口被拒，过一会儿再试。`,
-      detail,
-    };
-    throw err;
+  const tries = 1 + Math.max(0, Number(src.retry) || 0);
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fetchSource(src, path, init);
+    } catch (e) {
+      last = e;
+      if (i + 1 < tries && !(e && e.timeout)) await sleep(250);
+    }
   }
+  const e = last;
+  const detail = String((e && (e.detail || e.message)) || e);
+  const timeout = !!(e && e.timeout);
+  const err = new Error(`${src.label}${timeout ? '响应超时' : '连不上'}`);
+  err.fail = {
+    ok: false,
+    src: src.key,
+    label: src.label,
+    error: timeout ? 'source_timeout' : 'source_unreachable',
+    hint: timeout
+      ? `${src.label}超过 ${Math.round(SOURCE_TIMEOUT / 1000)} 秒没有响应，过一会儿再试，或换个源。`
+      : `${src.label}连不上（连接层失败）。可能是源站宕机，也可能是本站出口被拒，过一会儿再试。`,
+    detail,
+  };
+  throw err;
 }
 
 const comicPath = (src, id) => pathsOf(src).comic(id);
@@ -457,6 +470,11 @@ function parseComicByRule(text, rule, opts = {}) {
   let author = unesc(pick(text, r.author));
   if (r.authorCut) author = author.split(r.authorCut)[0].trim();
 
+  // 页面标题常带站名后缀（「男子汉 - TIBIU漫画在线」）。规则里写 titleCut 截掉，
+  // 比在每个源的正则里各写一遍非贪婪+后缀好维护 —— 源站换站名时只改一个字符串
+  let title = unesc(pick(text, r.title));
+  if (r.titleCut) title = title.split(r.titleCut)[0].trim();
+
   const latest =
     r.latest === 'last-chapter'
       ? chapters.length
@@ -465,7 +483,7 @@ function parseComicByRule(text, rule, opts = {}) {
       : unesc(pick(text, r.latest));
 
   return {
-    title: unesc(pick(text, r.title)),
+    title,
     author,
     // 有些站（漫画1234）的封面地址里带 &amp;，代理取图前必须还原成 &
     cover: unesc(pick(text, r.cover)),
@@ -501,8 +519,28 @@ async function parseComicViaApi(src, rule, text, id) {
     throw err;
   }
   const got = rule.comic.parseApi(await res.text());
-  // 详情页只用来取标题/作者/封面，chapters 传 null 免得白解析页面里那几条
-  const meta = parseComicByRule(text, { ...rule, comic: { ...rule.comic, chapters: null } }, { comicId: id });
+
+  /* 接口回 200 但一话都没有：这是「被限流 / 接口改版 / 作品不存在」，**不是下架**。
+   * 以前这里原样返回 total:0，上游 comicSummary 把它当成 dead（书架角标显示「已下架」），
+   * 用户以为书没了。这类站点（尤其镜像站）限流时爱回 200 + 一张 HTML 错误页，
+   * JSON.parse 失败就变成「0 话」，必须在这里拦成可重试的错误。 */
+  if (!got.chapters.length) {
+    const err = new Error('章节接口返回 0 话');
+    err.fail = {
+      ok: false,
+      src: src.key,
+      label: src.label,
+      error: 'source_changed',
+      hint: `${src.label}的章节接口这次没返回任何章节（可能被限流、或作品已下架、或接口改版）。过一会儿再试。`,
+    };
+    throw err;
+  }
+
+  /* 元数据：规则声明了 parseMeta 就从接口响应里取（TIBIU 的详情页是 JS 壳，
+   * 那条 HTML 只用来取标题/封面太浪费，而且实测会偶发断连）；否则照旧解析页面。 */
+  const meta = rule.comic.parseMeta
+    ? { title: '', author: '', cover: '', ...rule.comic.parseMeta(text) }
+    : parseComicByRule(text, { ...rule, comic: { ...rule.comic, chapters: null } }, { comicId: id });
   const chapters = got.chapters;
   return {
     ...meta,
@@ -625,7 +663,10 @@ async function comicSummary(src, id, ctx) {
     } else {
       const text = await res.text();
       await markHealth(src, 'comic', 'ok', '');
-      const data = parseComic(src, text, id);
+      // 必须 await：目录要二次接口的源（API 类）parseComic 返回的是 Promise，
+      // 漏掉 await 会读到 undefined → total 0 → 被当成「作品已下架」。
+      // 这条 bug 从 wmanhua 改成接口目录那天就存在，只是当时书架里没有 W漫画的书。
+      const data = await parseComic(src, text, id);
       const chs = data.chapters || [];
       // 用「话号」而不是章节数组长度：源站重复上传会让长度 ±1 抖动。
       // 以目录最后一话（=最新话）为准，而不是全表最大值：有的站会把番外/试看版
@@ -647,7 +688,10 @@ async function comicSummary(src, id, ctx) {
   }
 
   if (ctx && ctx.waitUntil) {
-    const ttl = out.error ? 120 : UPD_TTL;
+    /* 失败只留 2 分钟；「已下架」也只留 5 分钟。
+     * 源站维护期经常整站回 404 一阵子，按 15 分钟缓存会让书架角标挂着「已下架」很久，
+     * 看起来像书架里的书被删了 —— 这个错觉比多问一次源站贵得多。 */
+    const ttl = out.error ? 120 : out.dead ? 300 : UPD_TTL;
     ctx.waitUntil(
       caches.default.put(
         ck,

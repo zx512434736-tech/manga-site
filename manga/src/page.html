@@ -600,6 +600,21 @@
       urlMatch: /wmanhua\.com\/comic\/(\d+)/i,
       readable: true,
       searchable: true
+    },
+    tibiu: {
+      key: "tibiu",
+      label: "TIBIU",
+      kind: "tibiu",
+      origin: "https://comic.tibiu.net",
+      referer: "https://comic.tibiu.net/",
+      imgHosts: ["s3-aws.tibiu.xyz"],
+      // 网页地址（/comic/53393、/chapter/53393/1462487）和它自己的接口地址都能认；
+      // 接口那两条 query 里的 mid 就是作品 id（chapter 接口是按作品列目录）
+      urlMatch: /comic\.tibiu\.net\/(?:comic|chapter|index\.php\/api\/comic\/(?:detail|chapter)\?mid=)(\d+)/i,
+      retry: 1,
+      readable: true,
+      searchable: false,
+      noFeed: true
     }
   };
 
