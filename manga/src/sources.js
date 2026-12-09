@@ -19,7 +19,6 @@
  *   readable   章节图拿得到，可以在本站读
  *   searchable 参与全源聚合搜索
  *   noFeed     不进「最近更新」榜（没有更新页或连不上时用）
- *   retry      连接层失败时额外重试几次（默认 0；只给会 RST 的镜像站用，别滥用）
  *
  * 注意：这个模块会被打进前端页面，而对象字面量**内部**的注释会被打包器原样保留，
  * 等于把开发笔记发给每个访客。所以注释一律写在对象外面，对象里只放数据。
@@ -36,14 +35,6 @@
  *   图库（tuku）、MangaBZ 移除：解析规则一并删了，留着只会让检查工具给已经不通的源发 PASS。
  *   G站（godamh，包子系换皮站）移除：更新比别的源慢一截，追更体验不如现有两源；
  *     想恢复要把「章节表/图片走 v2 接口 + 浏览器解码」整套反向做一遍。
- *
- * 2026-12-10 新增 TIBIU（comic.tibiu.net）：结构最干净的一个源——目录是 GET JSON，
- *   章节图在页面内埋的 comicReaderConfig JSON 里，图床 s3-aws.tibiu.xyz 是**明文**且不校验
- *   Referer（漫蛙原站那套 AES + 域名池它已经转存时解掉了）。
- *   但它限流很硬：连发约 20 个请求就直接 RST（不是 429），首页和搜索页尤其脆弱。
- *   所以定位成**旁路源**：searchable=false + noFeed=true，不进聚合搜索、不进更新榜、
- *   不参与定时抓取，只在「粘地址进书架 / 从书架打开」时按需读一次。
- *   它的封面和目录元数据都在页面 <title> 与 og:image 里，作者字段要靠接口才有，先留空。
  */
 
 export const SOURCES = {
@@ -69,21 +60,5 @@ export const SOURCES = {
     urlMatch: /wmanhua\.com\/comic\/(\d+)/i,
     readable: true,
     searchable: true,
-  },
-
-  tibiu: {
-    key: 'tibiu',
-    label: 'TIBIU',
-    kind: 'tibiu',
-    origin: 'https://comic.tibiu.net',
-    referer: 'https://comic.tibiu.net/',
-    imgHosts: ['s3-aws.tibiu.xyz'],
-    // 网页地址（/comic/53393、/chapter/53393/1462487）和它自己的接口地址都能认；
-    // 接口那两条 query 里的 mid 就是作品 id（chapter 接口是按作品列目录）
-    urlMatch: /comic\.tibiu\.net\/(?:comic|chapter|index\.php\/api\/comic\/(?:detail|chapter)\?mid=)(\d+)/i,
-    retry: 1,
-    readable: true,
-    searchable: false,
-    noFeed: true,
   },
 };

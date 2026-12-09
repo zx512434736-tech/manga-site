@@ -3,7 +3,7 @@
 //
 // 注意：本文件是独立模块，不要引用 index.js 里的局部常量（曾因此踩坑：MOBILE_UA 取不到）。
 // 需要共用常量请从 ua.js 之类的小模块 import。
-import { wmhNo, seasonNo } from './chapters.js';
+import { wmhNo } from './chapters.js';
 // 移动端 UA 放 ua.js：rules.js 是独立模块，不能引用 index.js 里的局部常量
 import { MOBILE_UA } from './ua.js';
 
@@ -186,60 +186,6 @@ export const RULES = {
       time: /<time datetime="[^"]*">([^<]*)</,
     },
   },
-  /* ---------- TIBIU：目录和元数据都走 GET JSON，章节图在页面内埋的 JSON 里 ----------
-   * 详情页 /comic/<mid> 是 113KB 的 JS 壳，正文全靠接口，而且抽测 6 次里有 1 次直接
-   * ECONNRESET；同一个信息的接口版（detail）只有 1KB、5 次全稳。所以 paths.comic 直接指到
-   * 接口，用 comic.parseMeta 取标题/作者/封面，省掉那个又大又不稳的 HTML。
-   * 章节页 /chapter/<mid>/<cid> 把整话图片清单写在
-   *   <script id="comicReaderConfig" type="application/json">…</script>
-   * 里，直接 JSON.parse，不用正则逐条抠。
-   * 图床 s3-aws.tibiu.xyz 是明文（漫蛙那套 AES 它转存时已经解掉了），无防盗链。
-   * title / cover 两条正则是对接口原文的兜底：parseMeta 抛错时还能从 JSON 里抠出字段。
-   */
-  tibiu: {
-    paths: {
-      // 元数据接口，不是网页：返回 { code:1, data:{ name, author, pic, … } }
-      comic: (id) => `/index.php/api/comic/detail?mid=${encodeURIComponent(id)}`,
-      // 章节地址必须带漫画 mid，前端请求 /api/chapter 时要传 &comic=
-      chapter: (id, comicId) => `/chapter/${encodeURIComponent(comicId)}/${encodeURIComponent(id)}`,
-      // GET，返回 { code: 1, data: [{ id, name, pnum, addtime, vip }] }，旧→新
-      chaptersApi: (id) => `/index.php/api/comic/chapter?mid=${encodeURIComponent(id)}`,
-    },
-    comic: {
-      title: /"name"\s*:\s*"([^"]*)"/,
-      author: /"author"\s*:\s*"([^"]*)"/,
-      cover: /"pic"\s*:\s*"([^"]*)"/,
-      // 目录只从接口来：这里显式写 null，避免哪天返回体里出现别的链接就被当成目录
-      chapters: null,
-      pageOrder: 'asc',
-      parseMeta: parseTibiuMeta,
-      parseApi: parseTibiuChapters,
-      apiMethod: 'GET',
-    },
-    chapter: {
-      images: async ({ text }) => {
-        const m = /<script[^>]*\bid="comicReaderConfig"[^>]*>([\s\S]*?)<\/script>/.exec(String(text));
-        let cfg = null;
-        if (m) {
-          try {
-            cfg = JSON.parse(m[1]);
-          } catch {
-            cfg = null;
-          }
-        }
-        let images = ((cfg && cfg.pages) || [])
-          .map((p) => String((p && p.img) || ''))
-          .filter((u) => /^https?:\/\//.test(u));
-        // 兜底：JSON 块被改版或截断时，退回按 "img":"…" 逐条抠
-        if (!images.length) {
-          images = [...String(text).matchAll(/"img"\s*:\s*"([^"]+\.(?:webp|jpe?g|png)[^"]*)"/g)].map(
-            (x) => unesc(x[1]).replace(/\\\//g, '/')
-          );
-        }
-        return { images, title: (cfg && cfg.chapterName) || '' };
-      },
-    },
-  },
 
 };
 
@@ -278,61 +224,8 @@ export function parseWmanhuaChapters(jsonText) {
   return { chapters, count: entries.length };
 }
 
-/**
- * TIBIU 的目录接口（GET /index.php/api/comic/chapter?mid=<id>）解析。
- * 返回 { chapters, count }；chapters 已按站点顺序（旧→新）排好。
- *
- * 三条必须要做的事：
- *  1. **不要按 id 排序**。接口返回的顺序是发布顺序，但 id 并非严格递增
- *     （实测 286 话里有 3 处「第66话 id 1445259 → 第67话 id 1445256」这种倒挂，
- *     按 id 排会把 67 话插到 66 话前面）。只在整体是「新→旧」时按话号方向翻转一次。
- *  2. 话号用 seasonNo：《男子汉》第一季数到 206，第二季从第 1 话重新数。
- *  3. 无话号条目（如「【免费】特别篇」）保留，no 为 null，由前端按位置排。
- */
-export function parseTibiuChapters(jsonText) {
-  let j = null;
-  try {
-    j = JSON.parse(jsonText);
-  } catch {
-    return { chapters: [], count: 0 };
-  }
-  const list = (j && j.data) || [];
-  const entries = list
-    .map((c) => ({
-      id: String((c && c.id) || ''),
-      name: String((c && c.name) || '').trim(),
-    }))
-    .filter((e) => e.id);
-  const numberer = seasonNo(entries.map((e) => e.name));
-  const nos = entries.map((e) => numberer(e.name)).filter((n) => typeof n === 'number');
-  // 接口目前是旧→新；哪天翻成新→旧，按首尾话号的方向纠一次
-  if (nos.length > 1 && nos[0] > nos[nos.length - 1]) entries.reverse();
-  const chapters = entries.map((e) => ({ id: e.id, alt: [], name: e.name, no: numberer(e.name) }));
-  return { chapters, count: entries.length };
-}
-
-/**
- * TIBIU 的作品元数据接口（GET /index.php/api/comic/detail?mid=<id>）解析。
- * 只取列表页要用的三项；简介/标签之类前端用不到，别往响应里塞。
- * 接口对「作品不存在」也回 200（code 0），所以这里不报错，交给上层按「0 章」判异常。
- */
-export function parseTibiuMeta(jsonText) {
-  let j = null;
-  try {
-    j = JSON.parse(jsonText);
-  } catch {
-    return {};
-  }
-  const d = (j && j.data) || null;
-  if (!d || typeof d !== 'object') return {};
-  return {
-    title: unesc(String(d.name || '').trim()),
-    author: unesc(String(d.author || '').trim()),
-    cover: String(d.pic || '').trim(),
-  };
-}
-
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export function unesc(s) {
   return String(s)
     .replace(/&lt;/g, '<')
