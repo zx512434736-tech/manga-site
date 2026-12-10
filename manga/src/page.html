@@ -2471,12 +2471,20 @@
   }
 
   // src/sync.js
+  var FAR_STALE_MS = 7 * 24 * 3600 * 1e3;
   function newerHist(a, b) {
     if (!a) return b;
     if (!b) return a;
     const an = Number(a.no) || 0;
     const bn = Number(b.no) || 0;
-    if (an !== bn) return bn > an ? b : a;
+    if (an !== bn) {
+      const far = bn > an ? b : a;
+      const near = far === b ? a : b;
+      const ft = Number(far.ts) || 0;
+      const nt = Number(near.ts) || 0;
+      if (ft && nt && ft < nt - FAR_STALE_MS) return near;
+      return far;
+    }
     return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
   }
   var SYNC_ROLES = ["full", "pull", "off"];

@@ -6,23 +6,40 @@
  * 源列表通过参数注入，测试里不必拖着整张 SOURCES 表。
  */
 
+/** 「更远的那一话」放多久就不再算数（毫秒）。见 newerHist 的第 2 条规则。 */
+export const FAR_STALE_MS = 7 * 24 * 3600 * 1000;
+
 /**
- * 两条阅读记录里取「更靠后」的那条。
+ * 两条阅读记录里取「在读」的那条。
  *
  * 不能只看 ts：阅读器在 visibilitychange / pagehide 时都会 persist()，
  * 哪怕位置一点没动也把 ts 刷成现在。于是「电脑切到后台」就能把手机上读得更远的
  * 记录抢走——实测表现就是手机读到第 21 话，刷新后回到第 19 话。
+ * （这条已由 src/web/reader.js 的 shouldPersist 从源头堵住，判定留在这里兜底。）
  *
- * 规则：话号大的胜；话号相同（或两边都没话号）才比 ts。
- * 代价：回头重读旧章节不会把「继续阅读」拉回去。这一条是故意的，追更时
- * 「读得最远」才是用户认知里的进度。
+ * 规则，按顺序：
+ *  1. 话号大的胜；话号相同才比 ts。
+ *  2. 例外：更远的那条如果 ts 比另一条早 FAR_STALE_MS 以上，判它过期。
+ *     「读得最远」代表的是追更进度，不是档案馆——某台设备停在半年前的 30 话，
+ *     不该让现在读到 21 话的人永远看不到「继续阅读」。
+ *  3. ts 缺失（0）时不启用第 2 条，退化为纯话号优先，避免老数据被判过期。
+ *
+ * 代价（有意为之）：回头重读很久没动的旧章节，仍不会把「继续阅读」拉回去；
+ * 但只要那一话放了一周以上，最近读的那条就会接回来。
  */
 export function newerHist(a, b) {
   if (!a) return b;
   if (!b) return a;
   const an = Number(a.no) || 0;
   const bn = Number(b.no) || 0;
-  if (an !== bn) return bn > an ? b : a;
+  if (an !== bn) {
+    const far = bn > an ? b : a;
+    const near = far === b ? a : b;
+    const ft = Number(far.ts) || 0;
+    const nt = Number(near.ts) || 0;
+    if (ft && nt && ft < nt - FAR_STALE_MS) return near;
+    return far;
+  }
   return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
 }
 

@@ -2,7 +2,7 @@
 // 这是唯一会写坏云端数据的地方，所以并集、墓碑、去重三条规则各有断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeSyncTools, newerHist, shouldPersist, normRole, canPush, canPull } from '../src/sync.js';
+import { makeSyncTools, newerHist, shouldPersist, normRole, canPush, canPull, FAR_STALE_MS } from '../src/sync.js';
 
 const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
   isKnownSrc: (s) => s === 'wmh1234' || s === 'wmanhua',
@@ -198,4 +198,35 @@ test('进度只读设备推送（hist 为空）不会覆盖云端进度，书架
   const m = mergeSyncDocs(cloud, pc);
   assert.equal(m.hist['wmh1234:a1'].chapterId, 'c21');
   assert.equal(m.shelf.length, 2);
+});
+
+const T0 = 1700000000000;
+const hist = (no, ts) => ({ chapterId: 'c' + no, no, ratio: 0.5, ts });
+
+test('newerHist：更远的那一话放了一周以上，判它过期', () => {
+  const far = hist(30, T0);
+  const near = hist(21, T0 + FAR_STALE_MS + 60000);
+  assert.equal(newerHist(far, near).chapterId, 'c21');
+  assert.equal(newerHist(near, far).chapterId, 'c21');   // 两个方向必须一致
+});
+
+test('newerHist：一周以内仍按话号优先', () => {
+  const far = hist(30, T0 + FAR_STALE_MS);
+  const near = hist(21, T0);
+  assert.equal(newerHist(far, near).chapterId, 'c30');
+  assert.equal(newerHist(near, far).chapterId, 'c30');
+});
+
+test('newerHist：ts 缺失时不做过期判定，退化为话号优先', () => {
+  assert.equal(newerHist({ chapterId: 'c30', no: 30, ts: 0 }, hist(21, Date.now())).chapterId, 'c30');
+  assert.equal(newerHist(hist(30, Date.now()), { chapterId: 'c21', no: 21, ts: 0 }).chapterId, 'c30');
+});
+
+test('mergeSyncDocs：过期的更远记录不会钉住继续阅读', () => {
+  const cloud = clean({ shelf: [book('a1', 1)], hist: { 'wmh1234:a1': hist(30, T0) }, gone: {} });
+  const phone = clean({ shelf: [], hist: { 'wmh1234:a1': hist(21, T0 + FAR_STALE_MS * 2) }, gone: {} });
+  const m = mergeSyncDocs(cloud, phone);
+  assert.equal(m.hist['wmh1234:a1'].chapterId, 'c21');
+  // 反过来合并也一样：不能因为谁先谁后而结果不同
+  assert.equal(mergeSyncDocs(phone, cloud).hist['wmh1234:a1'].chapterId, 'c21');
 });
