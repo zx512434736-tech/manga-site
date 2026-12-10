@@ -8,6 +8,8 @@ import { SOURCES } from './env.js';
 import { api, apiPost } from './api.js';
 import { shelf, goneMap } from './shelf.js';
 import { viewHome } from './views.js';
+// 进度合并的判定和后端共用一份，避免两端规则漂移（见 src/sync.js 的 newerHist）
+import { newerHist } from '../sync.js';
 
   /* ---------------- 多设备同步 ----------------
    * 服务端按访问令牌派生分区，所以电脑和手机天然是同一个抽屉，不用输同步码。
@@ -17,6 +19,7 @@ import { viewHome } from './views.js';
    * 这样两台设备一前一后关页，后推的旧书架也不会把先加的新书顶掉。
    */
   const SYNC_PULL_EVERY = 30 * 60 * 1000; // 打开书架时最多 30 分钟拉一次
+  const SYNC_PULL_MIN = 60 * 1000;        // 从后台切回前台时，超过 1 分钟就补拉一次
   const SYNC_PUSH_EVERY = 5 * 60 * 1000;  // 可见时每 5 分钟补推一次（内容没变就不发；KV 免费额度 1000 写/天）
   const SYNC_KEEPALIVE_MAX = 60000;       // 浏览器 keepalive 请求体上限约 64KB，留点余量
   let syncBusy = false;
@@ -53,7 +56,9 @@ import { viewHome } from './views.js';
     for (const [k, h] of Object.entries((remote && remote.hist) || {})) {
       if (!h || !h.chapterId) continue;
       const cur = hist[k];
-      if (!cur || (h.ts || 0) > (cur.ts || 0)) { hist[k] = h; merged++; }
+      // 话号大者胜、同话才比 ts（判定和后端共用同一个函数，见 src/sync.js 的注释）
+      const best = newerHist(cur, h);
+      if (best !== cur) { hist[k] = best; merged++; }
     }
     if (merged) save(LS.hist, hist);
     return merged;
@@ -131,4 +136,4 @@ import { viewHome } from './views.js';
     return Math.floor(h / 24) + ' 天前';
   };
 
-export { SYNC_PULL_EVERY, SYNC_PUSH_EVERY, SYNC_KEEPALIVE_MAX, mergeRemote, syncPayload, syncNow, pushState, pushSync, syncAgo };
+export { SYNC_PULL_EVERY, SYNC_PULL_MIN, SYNC_PUSH_EVERY, SYNC_KEEPALIVE_MAX, mergeRemote, syncPayload, syncNow, pushState, pushSync, syncAgo };

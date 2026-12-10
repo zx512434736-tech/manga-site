@@ -6,6 +6,26 @@
  * 源列表通过参数注入，测试里不必拖着整张 SOURCES 表。
  */
 
+/**
+ * 两条阅读记录里取「更靠后」的那条。
+ *
+ * 不能只看 ts：阅读器在 visibilitychange / pagehide 时都会 persist()，
+ * 哪怕位置一点没动也把 ts 刷成现在。于是「电脑切到后台」就能把手机上读得更远的
+ * 记录抢走——实测表现就是手机读到第 21 话，刷新后回到第 19 话。
+ *
+ * 规则：话号大的胜；话号相同（或两边都没话号）才比 ts。
+ * 代价：回头重读旧章节不会把「继续阅读」拉回去。这一条是故意的，追更时
+ * 「读得最远」才是用户认知里的进度。
+ */
+export function newerHist(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const an = Number(a.no) || 0;
+  const bn = Number(b.no) || 0;
+  if (an !== bn) return bn > an ? b : a;
+  return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
+}
+
 export function makeSyncTools({ isKnownSrc, defaultSrc }) {
   const SYNC_MAX_BOOKS = 300;
   const SYNC_MAX_HIST = 2000;
@@ -93,8 +113,7 @@ export function makeSyncTools({ isKnownSrc, defaultSrc }) {
     const hist = {};
     for (const doc of [a, b]) {
       for (const [k, h] of Object.entries((doc && doc.hist) || {})) {
-        const cur = hist[k];
-        if (!cur || (h.ts || 0) > (cur.ts || 0)) hist[k] = h;
+        hist[k] = newerHist(hist[k], h);
       }
     }
 

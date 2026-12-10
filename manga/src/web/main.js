@@ -5,7 +5,7 @@
 import { toast } from './env.js';
 import { load, save, LS } from './store.js';
 import { migrateLocalKeys } from './shelf.js';
-import { syncNow, pushSync, SYNC_PULL_EVERY, SYNC_PUSH_EVERY } from './sync.js';
+import { syncNow, pushSync, SYNC_PULL_EVERY, SYNC_PULL_MIN, SYNC_PUSH_EVERY } from './sync.js';
 import { READ_KEEP, pruneRead } from './history.js';
 import { route } from './router.js';
 import { initImgLine } from './imgline.js';
@@ -21,7 +21,15 @@ import { initImgLine } from './imgline.js';
     }).catch(() => {});
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') pushSync(true);
+    if (document.visibilityState === 'hidden') { pushSync(true); return; }
+    /* 回到前台也要拉一次：手机从后台唤醒时看到的还是离开那一刻的进度，
+     * 而电脑那边可能刚读过去几分钟。30 分钟的长节流只保留给「首次打开」，
+     * 切前台用 1 分钟的短节流，免得来回切换把 GET 打满。 */
+    if (Date.now() - (Number(load(LS.syncAt, 0)) || 0) > SYNC_PULL_MIN) {
+      syncNow('pull').then((r) => {
+        if (r && r.ok && r.merged) toast(`已同步 ${r.merged} 条阅读记录`);
+      }).catch(() => {});
+    }
   });
   window.addEventListener('pagehide', () => pushSync(true));
   setInterval(() => {

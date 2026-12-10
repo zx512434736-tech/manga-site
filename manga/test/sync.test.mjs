@@ -90,11 +90,26 @@ test('mergeSyncDocs：同一本书取 addedAt 新的那条', () => {
   assert.equal(clean(mergeSyncDocs(newer, older)).shelf[0].title, '新');
 });
 
-test('mergeSyncDocs：阅读进度取 ts 新的', () => {
+test('mergeSyncDocs：没有话号时阅读进度取 ts 新的', () => {
   const a = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c1', ts: 10 } }, gone: {} });
   const b = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c9', ts: 90 } }, gone: {} });
   assert.equal(mergeSyncDocs(a, b).hist['wmh1234:a1'].chapterId, 'c9');
   assert.equal(mergeSyncDocs(b, a).hist['wmh1234:a1'].chapterId, 'c9');
+});
+
+test('mergeSyncDocs：话号大的胜，ts 更旧也算（手机第 21 话不被电脑第 19 话顶掉）', () => {
+  // 电脑切后台时 persist() 会把第 19 话的 ts 刷成现在，只看 ts 就会把 21 话覆盖
+  const phone = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c21', no: 21, ts: 1000 } }, gone: {} });
+  const pc = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c19', no: 19, ts: 9000 } }, gone: {} });
+  assert.equal(mergeSyncDocs(phone, pc).hist['wmh1234:a1'].chapterId, 'c21');
+  assert.equal(mergeSyncDocs(pc, phone).hist['wmh1234:a1'].chapterId, 'c21');
+});
+
+test('mergeSyncDocs：同一话里仍按 ts 取新的（章节内位置）', () => {
+  const a = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c21', no: 21, ratio: 0.1, ts: 1000 } }, gone: {} });
+  const b = clean({ shelf: [], hist: { 'wmh1234:a1': { chapterId: 'c21', no: 21, ratio: 0.6, ts: 2000 } }, gone: {} });
+  assert.equal(mergeSyncDocs(a, b).hist['wmh1234:a1'].ratio, 0.6);
+  assert.equal(mergeSyncDocs(b, a).hist['wmh1234:a1'].ratio, 0.6);
 });
 
 test('mergeSyncDocs：墓碑时间取大', () => {

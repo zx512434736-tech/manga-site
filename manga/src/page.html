@@ -2447,8 +2447,19 @@
     paint(data);
   }
 
+  // src/sync.js
+  function newerHist(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const an = Number(a.no) || 0;
+    const bn = Number(b.no) || 0;
+    if (an !== bn) return bn > an ? b : a;
+    return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
+  }
+
   // src/web/sync.js
   var SYNC_PULL_EVERY = 30 * 60 * 1e3;
+  var SYNC_PULL_MIN = 60 * 1e3;
   var SYNC_PUSH_EVERY = 5 * 60 * 1e3;
   var SYNC_KEEPALIVE_MAX = 6e4;
   var syncBusy = false;
@@ -2480,8 +2491,9 @@
     for (const [k, h] of Object.entries(remote && remote.hist || {})) {
       if (!h || !h.chapterId) continue;
       const cur = hist[k];
-      if (!cur || (h.ts || 0) > (cur.ts || 0)) {
-        hist[k] = h;
+      const best = newerHist(cur, h);
+      if (best !== cur) {
+        hist[k] = best;
         merged++;
       }
     }
@@ -3844,7 +3856,16 @@
     });
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") pushSync(true);
+    if (document.visibilityState === "hidden") {
+      pushSync(true);
+      return;
+    }
+    if (Date.now() - (Number(load(LS.syncAt, 0)) || 0) > SYNC_PULL_MIN) {
+      syncNow("pull").then((r) => {
+        if (r && r.ok && r.merged) toast(`已同步 ${r.merged} 条阅读记录`);
+      }).catch(() => {
+      });
+    }
   });
   window.addEventListener("pagehide", () => pushSync(true));
   setInterval(() => {
