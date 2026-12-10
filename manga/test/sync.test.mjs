@@ -191,3 +191,11 @@ test('设备角色：只读不推、不同步不拉', () => {
   assert.equal(canPull('pull'), true);
   assert.equal(canPull('off'), false);
 });
+
+test('进度只读设备推送（hist 为空）不会覆盖云端进度，书架照常并入', () => {
+  const cloud = clean({ shelf: [book('a1', 1)], hist: { 'wmh1234:a1': { chapterId: 'c21', no: 21, ratio: 0.3, ts: 100 } }, gone: {} });
+  const pc = clean({ shelf: [book('b1', 2)], hist: {}, gone: {} });
+  const m = mergeSyncDocs(cloud, pc);
+  assert.equal(m.hist['wmh1234:a1'].chapterId, 'c21');
+  assert.equal(m.shelf.length, 2);
+});

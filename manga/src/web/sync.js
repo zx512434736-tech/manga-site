@@ -72,6 +72,15 @@ import { newerHist, normRole, canPush, canPull } from '../sync.js';
 
   const syncPayload = () => ({ shelf: shelf(), hist: load(LS.hist, {}), gone: goneMap() });
 
+  /** 真正发出去的文档：角色是「进度只读」时把 hist 清空。
+   *  书架和删除照推——不然在电脑上加的书永远到不了手机，那比进度错位更烦人；
+   *  服务端拿到空 hist 只会做并集，等于这次「只推书架、顺便拉回进度」。 */
+  const outboundPayload = () => {
+    const p = syncPayload();
+    if (!canPush(syncRole())) p.hist = {};
+    return p;
+  };
+
   /** mode: 'both'（默认：推 → 服务端合并 → 把合并结果并进本地）| 'pull'（只拉）| 'push'（只推） */
   async function syncNow(mode) {
     const role = syncRole();
@@ -80,16 +89,13 @@ import { newerHist, normRole, canPush, canPull } from '../sync.js';
     syncBusy = true;
     try {
       let merged = 0;
-      /* 只读设备把 both 降级成 pull：它照样能拿到别的设备读到哪，
-       * 但云端只出不进，自己停在哪一话都不会变成别人的「最新」。 */
-      const m = canPush(role) ? mode : 'pull';
-      if (m === 'pull') {
+      if (mode === 'pull') {
         const remote = await api('/api/sync');
         merged = remote && remote.empty ? 0 : mergeRemote(remote);
       } else {
         // 服务端会先和 KV 里的旧文档合并再落库，所以这里不必先拉一次；
         // 它把合并结果回给客户端，于是「推」同时也完成了一次拉取。
-        const payload = syncPayload();
+        const payload = outboundPayload();
         const body = JSON.stringify(payload);
         const res = await apiPost('/api/sync', payload);
         pushState.last = body;
@@ -108,15 +114,15 @@ import { newerHist, normRole, canPush, canPull } from '../sync.js';
   /** 推送状态：上次成功发出去的内容 + 是否在飞 */
   const pushState = { last: '', inFlight: false };
 
-  /** 推一次，返回 'sent' | 'unchanged' | 'too_large' | 'busy' | 'error'。
+  /** 推一次，返回 'sent' | 'unchanged' | 'too_large' | 'busy' | 'error' | 'no_push'。
    *  keepalive=true 只用于「页面正在关闭」：浏览器的 keepalive 请求体上限约 64KB，
    *  300 部书架大约 100KB，这种时候发出去也只会失败。所以大书架在这里直接跳过，
    *  交给可见时每 5 分钟的定时推送补上。 */
   function pushSync(keepalive) {
-    if (!canPush(syncRole())) return 'no_push';
+    if (!canPull(syncRole())) return 'no_push';   // 只剩「不同步」这一档真正闭嘴
     if (pushState.inFlight) return 'busy';
     let body;
-    try { body = JSON.stringify(syncPayload()); } catch { return 'error'; }
+    try { body = JSON.stringify(outboundPayload()); } catch { return 'error'; }
     if (body === pushState.last) return 'unchanged';           // 内容没变，省一次 KV 写
     const bytes = new TextEncoder().encode(body).length;
     if (keepalive && bytes > SYNC_KEEPALIVE_MAX) return 'too_large';
