@@ -604,13 +604,15 @@ import { shouldPersist } from '../sync.js';
         ratio: r,
         ts: Date.now(),
       };
+      /* 到 91% 就该记「已读」，这件事跟「这次要不要重写进度」无关：
+       * 位置没变被跳过时也得记，否则同一话从 90% 再往上读，反而不会被标成读完。 */
+      if (r > 0.9 && !readMarked) { readMarked = true; markRead(src, comicId, chapterId); }
       /* 同一话且位置几乎没变就不写：恢复进度后的 scrollTo、切后台、关页、翻章前的
        * 顺手一存都会走到这里，位置明明没动却把 ts 刷成现在，于是这台「停着不动」的
        * 设备在合并时压过真正在读的那一台（判定见 src/sync.js 的 shouldPersist）。 */
       if (!shouldPersist(prev, next)) return;
       hs[k] = next;
       save(LS.hist, hs);
-      if (r > 0.9 && !readMarked) { readMarked = true; markRead(src, comicId, chapterId); }
     }
 
     let userMoved = false;

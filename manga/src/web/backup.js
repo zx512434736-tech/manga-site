@@ -3,7 +3,7 @@
 
 
 import { load, save, LS } from './store.js';
-import { esc, itemKey } from './text.js';
+import { itemKey } from './text.js';
 import { toast, SOURCES } from './env.js';
 import { shelf } from './shelf.js';
 import { syncNow, syncAgo, syncRole } from './sync.js';
@@ -88,23 +88,36 @@ import { openDialog, setPressed } from './a11y.js';
           <button class="btn" id="bkImp">导入备份</button>
           <input type="file" id="bkFile" accept="application/json,.json" hidden />
         </div>
-        <div class="sub" id="bkTip">上次同步：${esc(syncAgo())}</div>
+        <div class="sub" id="bkTip"></div>
       </div>`;
     document.body.appendChild(m);
     const close = openDialog(m);
+    const tip = m.querySelector('#bkTip');
+    /* 一条提示两种状态：不同步时「上次同步」会停在很久以前，别让人以为同步坏了 */
+    const tipText = () => (syncRole() === 'off' ? '本机未参与同步，书架和进度都不会离开这台设备' : '上次同步：' + syncAgo());
+    if (tip) tip.textContent = tipText();
     m.addEventListener('click', (e) => { if (e.target === m) close(); });
     m.querySelector('.close').onclick = close;
     m.querySelectorAll('[data-seg="role"] button').forEach((b) => {
-      b.onclick = () => {
-        save(LS.syncRole, b.dataset.k);
+      b.onclick = async () => {
+        const k = b.dataset.k;
+        save(LS.syncRole, k);
         setPressed(m.querySelectorAll('[data-seg="role"] button'), b);
-        toast(b.dataset.k === 'full' ? '本机恢复完整同步'
-          : b.dataset.k === 'pull' ? '本机改为进度只读：书架照同步，进度不上传'
-            : '本机已停止同步');
+        if (tip) tip.textContent = tipText();
+        if (k !== 'full') {
+          toast(k === 'pull' ? '本机改为进度只读：书架照同步，进度不上传' : '本机已停止同步');
+          return;
+        }
+        /* 切回「完整」时立刻对一次账：不然要等到下次打开或切前台才生效，
+         * 用户会以为「切回来了，但手机那边还是旧进度」。 */
+        toast('已恢复完整同步，正在对账…');
+        const r = await syncNow('both');
+        if (tip) tip.textContent = tipText();
+        toast(r.ok ? (r.merged ? `已对账，合并了 ${r.merged} 条阅读记录` : '已对账，没有新变化')
+          : '对账失败：' + (r.error || '未知错误'));
       };
     });
     m.querySelector('#bkExp').onclick = exportShelf;
-    const tip = m.querySelector('#bkTip');
     const sb = m.querySelector('#bkSync');
     if (sb) sb.onclick = async () => {
       if (sb.disabled) return;
@@ -114,7 +127,7 @@ import { openDialog, setPressed } from './a11y.js';
       const r = await syncNow('both');
       sb.disabled = false;
       sb.textContent = label;
-      if (tip) tip.textContent = '上次同步：' + syncAgo();
+      if (tip) tip.textContent = tipText();
       if (r.off) toast('本机已设为「不同步」，需要时切回完整或只读');
       else if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : '已同步，没有新变化');
       else toast('同步失败：' + (r.error || '未知错误'));

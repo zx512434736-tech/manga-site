@@ -36,26 +36,31 @@ import { newerHist, normRole, canPush, canPull } from '../sync.js';
     // 墓碑按时间取大：远端可能来自一台「删得更早」的设备，直接 {...local, ...remote}
     // 会让时间戳倒退，等于把已经删掉的书又悄悄恢复成未删除状态。
     const gone = { ...goneMap() };
+    let goneChanged = false;
     for (const [k, ts] of Object.entries((remote && remote.gone) || {})) {
-      gone[k] = Math.max(Number(gone[k]) || 0, Number(ts) || 0);
+      const v = Math.max(Number(gone[k]) || 0, Number(ts) || 0);
+      if (v !== (Number(gone[k]) || 0)) { gone[k] = v; goneChanged = true; }
     }
 
     const byKey = new Map();
     for (const b of shelf()) byKey.set(itemKey(b.src || 'msd', b.id), b);
+    /* 只在真的并进东西时才落盘：每次拉取都无条件 save 的话，书架的缓存快照会被作废、
+     * 别的标签页也收到一次多余的 storage 事件，而多数拉取其实一个新条目都没有。 */
+    let shelfChanged = false;
     for (const b of (remote && remote.shelf) || []) {
       if (!b || !b.id || !SOURCES[b.src || 'msd']) continue;
       const k = itemKey(b.src || 'msd', b.id);
       const cur = byKey.get(k);
-      if (!cur) { byKey.set(k, b); continue; }
-      if ((b.addedAt || 0) > (cur.addedAt || 0)) byKey.set(k, { ...cur, ...b });
+      if (!cur) { byKey.set(k, b); shelfChanged = true; continue; }
+      if ((b.addedAt || 0) > (cur.addedAt || 0)) { byKey.set(k, { ...cur, ...b }); shelfChanged = true; }
     }
     // 墓碑时间晚于这本书的添加时间 → 说明确实是在某台设备上删掉的，别复活
     for (const [k, ts] of Object.entries(gone)) {
       const cur = byKey.get(k);
-      if (cur && ts > (cur.addedAt || 0)) byKey.delete(k);
+      if (cur && ts > (cur.addedAt || 0)) { byKey.delete(k); shelfChanged = true; }
     }
-    save(LS.comics, [...byKey.values()]);
-    save(LS.gone, gone);
+    if (shelfChanged) save(LS.comics, [...byKey.values()]);
+    if (goneChanged) save(LS.gone, gone);
 
     const hist = load(LS.hist, {});
     let merged = 0;
