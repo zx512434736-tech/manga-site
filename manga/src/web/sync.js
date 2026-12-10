@@ -9,20 +9,26 @@ import { api, apiPost } from './api.js';
 import { shelf, goneMap } from './shelf.js';
 import { viewHome } from './views.js';
 // 进度合并的判定和后端共用一份，避免两端规则漂移（见 src/sync.js 的 newerHist）
-import { newerHist } from '../sync.js';
+import { newerHist, normRole, canPush, canPull } from '../sync.js';
 
   /* ---------------- 多设备同步 ----------------
    * 服务端按访问令牌派生分区，所以电脑和手机天然是同一个抽屉，不用输同步码。
-   * 合并规则：书架按 key 并集（后加的为准）、阅读进度按 ts 取新、
+   * 合并规则：书架按 key 并集（后加的为准）、阅读进度取「读得更远 / 更新」的那条、
    * 删除记「墓碑」，否则手机上会出现「PC 删掉的书又回来了」。
    * 同一套规则在 Worker 的 POST /api/sync 里也执行一遍（先合并再落库），
    * 这样两台设备一前一后关页，后推的旧书架也不会把先加的新书顶掉。
+   *
+   * 推还是拉，另受「本机角色」约束（见 src/sync.js 的 SYNC_ROLES）：
+   * 只在手机上看的场景，把电脑设成 pull，它就只读不写，暂停在哪一话都无所谓。
    */
   const SYNC_PULL_EVERY = 30 * 60 * 1000; // 打开书架时最多 30 分钟拉一次
   const SYNC_PULL_MIN = 60 * 1000;        // 从后台切回前台时，超过 1 分钟就补拉一次
   const SYNC_PUSH_EVERY = 5 * 60 * 1000;  // 可见时每 5 分钟补推一次（内容没变就不发；KV 免费额度 1000 写/天）
   const SYNC_KEEPALIVE_MAX = 60000;       // 浏览器 keepalive 请求体上限约 64KB，留点余量
   let syncBusy = false;
+
+  /** 本机角色，每次现读：改了设置不用刷新页面就生效 */
+  const syncRole = () => normRole(load(LS.syncRole, 'full'));
 
 
   /** 把远端文档并进本地；返回合并进来的阅读记录条数 */
@@ -68,11 +74,16 @@ import { newerHist } from '../sync.js';
 
   /** mode: 'both'（默认：推 → 服务端合并 → 把合并结果并进本地）| 'pull'（只拉）| 'push'（只推） */
   async function syncNow(mode) {
+    const role = syncRole();
+    if (!canPull(role)) return { ok: true, merged: 0, off: true };
     if (syncBusy) return { ok: false, busy: true };
     syncBusy = true;
     try {
       let merged = 0;
-      if (mode === 'pull') {
+      /* 只读设备把 both 降级成 pull：它照样能拿到别的设备读到哪，
+       * 但云端只出不进，自己停在哪一话都不会变成别人的「最新」。 */
+      const m = canPush(role) ? mode : 'pull';
+      if (m === 'pull') {
         const remote = await api('/api/sync');
         merged = remote && remote.empty ? 0 : mergeRemote(remote);
       } else {
@@ -102,6 +113,7 @@ import { newerHist } from '../sync.js';
    *  300 部书架大约 100KB，这种时候发出去也只会失败。所以大书架在这里直接跳过，
    *  交给可见时每 5 分钟的定时推送补上。 */
   function pushSync(keepalive) {
+    if (!canPush(syncRole())) return 'no_push';
     if (pushState.inFlight) return 'busy';
     let body;
     try { body = JSON.stringify(syncPayload()); } catch { return 'error'; }
@@ -136,4 +148,4 @@ import { newerHist } from '../sync.js';
     return Math.floor(h / 24) + ' 天前';
   };
 
-export { SYNC_PULL_EVERY, SYNC_PULL_MIN, SYNC_PUSH_EVERY, SYNC_KEEPALIVE_MAX, mergeRemote, syncPayload, syncNow, pushState, pushSync, syncAgo };
+export { SYNC_PULL_EVERY, SYNC_PULL_MIN, SYNC_PUSH_EVERY, SYNC_KEEPALIVE_MAX, mergeRemote, syncPayload, syncRole, syncNow, pushState, pushSync, syncAgo };

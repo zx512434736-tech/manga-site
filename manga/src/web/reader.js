@@ -13,6 +13,7 @@ import { runtime } from './runtime.js';
 import { createReaderDebug } from './debug.js';
 import { imgSrc, canonical, imgLine, setImgLine, DIRECT, PROXY } from './imgline.js';
 import { openDialog, setPressed } from './a11y.js';
+import { shouldPersist } from '../sync.js';
 
   // 本次会话里已经取过的章节（含预取），翻章时不用再等接口
   const chapterCache = new Map();
@@ -589,7 +590,9 @@ import { openDialog, setPressed } from './a11y.js';
     function persist() {
       const r = ratioNow();
       const hs = load(LS.hist, {});
-      hs[itemKey(src, comicId)] = {
+      const k = itemKey(src, comicId);
+      const prev = hs[k];
+      const next = {
         chapterId: chapterId,
         chapterName: chName,
         no: chMeta ? chMeta.no : noFromName(chName),
@@ -601,6 +604,11 @@ import { openDialog, setPressed } from './a11y.js';
         ratio: r,
         ts: Date.now(),
       };
+      /* 同一话且位置几乎没变就不写：恢复进度后的 scrollTo、切后台、关页、翻章前的
+       * 顺手一存都会走到这里，位置明明没动却把 ts 刷成现在，于是这台「停着不动」的
+       * 设备在合并时压过真正在读的那一台（判定见 src/sync.js 的 shouldPersist）。 */
+      if (!shouldPersist(prev, next)) return;
+      hs[k] = next;
       save(LS.hist, hs);
       if (r > 0.9 && !readMarked) { readMarked = true; markRead(src, comicId, chapterId); }
     }

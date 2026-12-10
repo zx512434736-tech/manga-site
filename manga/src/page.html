@@ -486,7 +486,7 @@
    改前端代码请改 src/web/ 下的模块，然后 npm run build。 */
 (() => {
   // src/web/store.js
-  var LS = { comics: "mk.comics", hist: "mk.hist", read: "mk.read", dims: "mk.dims", filter: "mk.filter", order: "mk.order", upd: "mk.upd", updts: "mk.updts", gone: "mk.gone", syncAt: "mk.syncAt", rfilter: "mk.rfilter", rfeed: "mk.rfeed", migrated: "mk.migrated" };
+  var LS = { comics: "mk.comics", hist: "mk.hist", read: "mk.read", dims: "mk.dims", filter: "mk.filter", order: "mk.order", upd: "mk.upd", updts: "mk.updts", gone: "mk.gone", syncAt: "mk.syncAt", syncRole: "mk.syncRole", rfilter: "mk.rfilter", rfeed: "mk.rfeed", migrated: "mk.migrated" };
   var shelfMemo = { list: null };
   var load = (k, d) => {
     try {
@@ -1309,6 +1309,8 @@
     }
   }
   function openBackup() {
+    const role = syncRole();
+    const roleSeg = `<div class="seg" data-seg="role" role="group" aria-label="本机同步角色">${[["full", "完整"], ["pull", "只读"], ["off", "不同步"]].map(([k, t]) => `<button data-k="${k}" class="${role === k ? "on" : ""}" aria-pressed="${role === k}">${t}</button>`).join("")}</div>`;
     const m = document.createElement("div");
     m.className = "mask";
     m.innerHTML = `
@@ -1316,6 +1318,8 @@
         <button class="btn close">关闭</button>
         <h3>书架备份与同步</h3>
         <div class="sub">同步走你自己的 Worker：书架和阅读进度在电脑 / 手机之间互通。导出只是备份，导入是合并。</div>
+        <div class="setrow"><span>本机角色</span>${roleSeg}</div>
+        <div class="setnote">两台设备都开着、却只拿手机看的时候，把电脑设成「只读」：它照样能看到手机的最新进度，但自己停在哪一话都不会写回云端，切后台也不会把手机的进度顶掉。</div>
         <div class="cbtns">
           <button class="btn primary" id="bkSync">立即同步</button>
           <button class="btn" id="bkExp">导出书架</button>
@@ -1330,6 +1334,13 @@
       if (e.target === m) close();
     });
     m.querySelector(".close").onclick = close;
+    m.querySelectorAll('[data-seg="role"] button').forEach((b) => {
+      b.onclick = () => {
+        save(LS.syncRole, b.dataset.k);
+        setPressed(m.querySelectorAll('[data-seg="role"] button'), b);
+        toast(b.dataset.k === "full" ? "本机恢复完整同步" : b.dataset.k === "pull" ? "本机改为只读：能拉取，不上传" : "本机已停止同步");
+      };
+    });
     m.querySelector("#bkExp").onclick = exportShelf;
     const tip = m.querySelector("#bkTip");
     const sb = m.querySelector("#bkSync");
@@ -1342,7 +1353,8 @@
       sb.disabled = false;
       sb.textContent = label;
       if (tip) tip.textContent = "上次同步：" + syncAgo();
-      if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : "已同步，没有新变化");
+      if (r.off) toast("本机已设为「不同步」，需要时切回完整或只读");
+      else if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : "已同步，没有新变化");
       else toast("同步失败：" + (r.error || "未知错误"));
     };
     const f = m.querySelector("#bkFile");
@@ -2456,6 +2468,18 @@
     if (an !== bn) return bn > an ? b : a;
     return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
   }
+  var SYNC_ROLES = ["full", "pull", "off"];
+  function normRole(v) {
+    const s = String(v || "").toLowerCase();
+    return SYNC_ROLES.includes(s) ? s : "full";
+  }
+  var canPush = (role) => normRole(role) === "full";
+  var canPull = (role) => normRole(role) !== "off";
+  function shouldPersist(cur, next) {
+    if (!cur || !next) return true;
+    if (String(cur.chapterId || "") !== String(next.chapterId || "")) return true;
+    return Math.abs((Number(cur.ratio) || 0) - (Number(next.ratio) || 0)) >= 0.01;
+  }
 
   // src/web/sync.js
   var SYNC_PULL_EVERY = 30 * 60 * 1e3;
@@ -2463,6 +2487,7 @@
   var SYNC_PUSH_EVERY = 5 * 60 * 1e3;
   var SYNC_KEEPALIVE_MAX = 6e4;
   var syncBusy = false;
+  var syncRole = () => normRole(load(LS.syncRole, "full"));
   function mergeRemote(remote) {
     const gone = { ...goneMap() };
     for (const [k, ts] of Object.entries(remote && remote.gone || {})) {
@@ -2502,11 +2527,14 @@
   }
   var syncPayload = () => ({ shelf: shelf(), hist: load(LS.hist, {}), gone: goneMap() });
   async function syncNow(mode) {
+    const role = syncRole();
+    if (!canPull(role)) return { ok: true, merged: 0, off: true };
     if (syncBusy) return { ok: false, busy: true };
     syncBusy = true;
     try {
       let merged = 0;
-      if (mode === "pull") {
+      const m = canPush(role) ? mode : "pull";
+      if (m === "pull") {
         const remote = await api("/api/sync");
         merged = remote && remote.empty ? 0 : mergeRemote(remote);
       } else {
@@ -2527,6 +2555,7 @@
   }
   var pushState = { last: "", inFlight: false };
   function pushSync(keepalive) {
+    if (!canPush(syncRole())) return "no_push";
     if (pushState.inFlight) return "busy";
     let body;
     try {
@@ -3455,7 +3484,9 @@
     function persist() {
       const r = ratioNow();
       const hs = load(LS.hist, {});
-      hs[itemKey(src, comicId)] = {
+      const k = itemKey(src, comicId);
+      const prev = hs[k];
+      const next = {
         chapterId,
         chapterName: chName,
         no: chMeta ? chMeta.no : noFromName(chName),
@@ -3467,6 +3498,8 @@
         ratio: r,
         ts: Date.now()
       };
+      if (!shouldPersist(prev, next)) return;
+      hs[k] = next;
       save(LS.hist, hs);
       if (r > 0.9 && !readMarked) {
         readMarked = true;

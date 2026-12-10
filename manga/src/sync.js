@@ -26,6 +26,38 @@ export function newerHist(a, b) {
   return (Number(b.ts) || 0) > (Number(a.ts) || 0) ? b : a;
 }
 
+/* ---------------- 设备角色 ----------------
+ * 用在「两台都在线、但只在一台上看」的情形：没在看的那台必须闭嘴。
+ * 它每次切后台都会 persist 一次，哪怕位置一点没动也把 ts 刷成现在，
+ * 于是它停着的那一话会以「最新」的名义盖掉真正在读的那台。
+ *
+ * full：正常推拉（默认）
+ * pull：只拉不推——照样能看到别的设备读到哪，但自己的状态永不写回云端
+ * off ：完全不参与同步
+ */
+export const SYNC_ROLES = ['full', 'pull', 'off'];
+
+export function normRole(v) {
+  const s = String(v || '').toLowerCase();
+  return SYNC_ROLES.includes(s) ? s : 'full';
+}
+
+export const canPush = (role) => normRole(role) === 'full';
+export const canPull = (role) => normRole(role) !== 'off';
+
+/**
+ * 这次 persist 值不值得写。
+ *
+ * 同一话、位置只差不到 1% 的（滚动节流、恢复进度后的 scrollTo、切后台、关页）
+ * 一律不写，免得刷新 ts。只有真的读到新位置才推进 ts，
+ * 它才配当合并时判断先后的依据（见 newerHist）。
+ */
+export function shouldPersist(cur, next) {
+  if (!cur || !next) return true;
+  if (String(cur.chapterId || '') !== String(next.chapterId || '')) return true;
+  return Math.abs((Number(cur.ratio) || 0) - (Number(next.ratio) || 0)) >= 0.01;
+}
+
 export function makeSyncTools({ isKnownSrc, defaultSrc }) {
   const SYNC_MAX_BOOKS = 300;
   const SYNC_MAX_HIST = 2000;

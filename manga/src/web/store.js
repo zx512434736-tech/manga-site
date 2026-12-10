@@ -2,7 +2,7 @@
  * 构建见 tools/build-page.mjs，模块地图见 docs/NOTES.md。 */
 
 
-  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', gone: 'mk.gone', syncAt: 'mk.syncAt', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
+  const LS = { comics: 'mk.comics', hist: 'mk.hist', read: 'mk.read', dims: 'mk.dims', filter: 'mk.filter', order: 'mk.order', upd: 'mk.upd', updts: 'mk.updts', gone: 'mk.gone', syncAt: 'mk.syncAt', syncRole: 'mk.syncRole', rfilter: 'mk.rfilter', rfeed: 'mk.rfeed', migrated: 'mk.migrated' };
 
   /* ---------------- 工具 ---------------- */
 

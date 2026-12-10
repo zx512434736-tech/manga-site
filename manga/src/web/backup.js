@@ -6,9 +6,9 @@ import { load, save, LS } from './store.js';
 import { esc, itemKey } from './text.js';
 import { toast, SOURCES } from './env.js';
 import { shelf } from './shelf.js';
-import { syncNow, syncAgo } from './sync.js';
+import { syncNow, syncAgo, syncRole } from './sync.js';
 import { viewHome } from './views.js';
-import { openDialog } from './a11y.js';
+import { openDialog, setPressed } from './a11y.js';
 
   /* ---- 书架备份：导出/导入 JSON，清缓存或换设备时不用重新加书 ---- */
 
@@ -68,6 +68,11 @@ import { openDialog } from './a11y.js';
 
   /** 书架备份弹层：导出 / 导入都复用原逻辑 */
   function openBackup() {
+    const role = syncRole();
+    const roleSeg = `<div class="seg" data-seg="role" role="group" aria-label="本机同步角色">${
+      [['full', '完整'], ['pull', '只读'], ['off', '不同步']]
+        .map(([k, t]) => `<button data-k="${k}" class="${role === k ? 'on' : ''}" aria-pressed="${role === k}">${t}</button>`)
+        .join('')}</div>`;
     const m = document.createElement('div');
     m.className = 'mask';
     m.innerHTML = `
@@ -75,6 +80,8 @@ import { openDialog } from './a11y.js';
         <button class="btn close">关闭</button>
         <h3>书架备份与同步</h3>
         <div class="sub">同步走你自己的 Worker：书架和阅读进度在电脑 / 手机之间互通。导出只是备份，导入是合并。</div>
+        <div class="setrow"><span>本机角色</span>${roleSeg}</div>
+        <div class="setnote">两台设备都开着、却只拿手机看的时候，把电脑设成「只读」：它照样能看到手机的最新进度，但自己停在哪一话都不会写回云端，切后台也不会把手机的进度顶掉。</div>
         <div class="cbtns">
           <button class="btn primary" id="bkSync">立即同步</button>
           <button class="btn" id="bkExp">导出书架</button>
@@ -87,6 +94,15 @@ import { openDialog } from './a11y.js';
     const close = openDialog(m);
     m.addEventListener('click', (e) => { if (e.target === m) close(); });
     m.querySelector('.close').onclick = close;
+    m.querySelectorAll('[data-seg="role"] button').forEach((b) => {
+      b.onclick = () => {
+        save(LS.syncRole, b.dataset.k);
+        setPressed(m.querySelectorAll('[data-seg="role"] button'), b);
+        toast(b.dataset.k === 'full' ? '本机恢复完整同步'
+          : b.dataset.k === 'pull' ? '本机改为只读：能拉取，不上传'
+            : '本机已停止同步');
+      };
+    });
     m.querySelector('#bkExp').onclick = exportShelf;
     const tip = m.querySelector('#bkTip');
     const sb = m.querySelector('#bkSync');
@@ -99,7 +115,8 @@ import { openDialog } from './a11y.js';
       sb.disabled = false;
       sb.textContent = label;
       if (tip) tip.textContent = '上次同步：' + syncAgo();
-      if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : '已同步，没有新变化');
+      if (r.off) toast('本机已设为「不同步」，需要时切回完整或只读');
+      else if (r.ok) toast(r.merged ? `已同步，合并了 ${r.merged} 条阅读记录` : '已同步，没有新变化');
       else toast('同步失败：' + (r.error || '未知错误'));
     };
     const f = m.querySelector('#bkFile');

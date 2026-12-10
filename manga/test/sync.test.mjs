@@ -2,7 +2,7 @@
 // 这是唯一会写坏云端数据的地方，所以并集、墓碑、去重三条规则各有断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeSyncTools } from '../src/sync.js';
+import { makeSyncTools, newerHist, shouldPersist, normRole, canPush, canPull } from '../src/sync.js';
 
 const { cleanSyncDoc, mergeSyncDocs, syncDocEqual } = makeSyncTools({
   isKnownSrc: (s) => s === 'wmh1234' || s === 'wmanhua',
@@ -154,4 +154,40 @@ test('syncDocEqual：字段真的变了才算变化', () => {
   const d1 = clean({ shelf: [book('a1', 1), book('b1', 2)], hist: {}, gone: {} });
   const d2 = clean({ shelf: [book('a1', 1), book('b1', 2, { total: 999 })], hist: {}, gone: {} });
   assert.ok(!syncDocEqual(d1, d2));
+});
+/* ---- 设备角色与 persist 去重（2026-12-10） ---- */
+
+test('shouldPersist：同一话位置没动，不刷新 ts', () => {
+  const cur = { chapterId: 'c21', ratio: 0.30, ts: 100 };
+  // 恢复进度后的 scrollTo 落回原处：不该写
+  assert.equal(shouldPersist(cur, { chapterId: 'c21', ratio: 0.3005 }), false);
+  // 切后台 / 关页时位置一点没动：不该写
+  assert.equal(shouldPersist(cur, { chapterId: 'c21', ratio: 0.30 }), false);
+  // 同一话往后翻了几页：该写
+  assert.equal(shouldPersist(cur, { chapterId: 'c21', ratio: 0.35 }), true);
+  // 换了一话：该写
+  assert.equal(shouldPersist(cur, { chapterId: 'c22', ratio: 0.30 }), true);
+  // 没有旧记录（第一次读）：该写
+  assert.equal(shouldPersist(undefined, { chapterId: 'c1', ratio: 0 }), true);
+});
+
+test('newerHist：话号优先，同话才比 ts', () => {
+  const old = { chapterId: 'c19', no: 19, ratio: 0.1, ts: 900 };
+  const far = { chapterId: 'c21', no: 21, ratio: 0.3, ts: 100 };
+  assert.equal(newerHist(old, far).chapterId, 'c21');
+  assert.equal(newerHist(far, old).chapterId, 'c21');
+  // 同话：ts 大的胜（此时 ts 已不再被空转的 persist 刷新，可信）
+  assert.equal(newerHist({ chapterId: 'c21', no: 21, ratio: 0.3, ts: 1 }, { chapterId: 'c21', no: 21, ratio: 0.6, ts: 2 }).ratio, 0.6);
+});
+
+test('设备角色：只读不推、不同步不拉', () => {
+  assert.equal(normRole('PULL'), 'pull');
+  assert.equal(normRole('乱写'), 'full');
+  assert.equal(normRole(undefined), 'full');
+  assert.equal(canPush('full'), true);
+  assert.equal(canPush('pull'), false);
+  assert.equal(canPush('off'), false);
+  assert.equal(canPull('full'), true);
+  assert.equal(canPull('pull'), true);
+  assert.equal(canPull('off'), false);
 });
