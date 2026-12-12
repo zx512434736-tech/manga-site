@@ -148,6 +148,23 @@ function looksPublic(u) {
   }
 }
 
+/* 关键词模式（?grep=男子汉）：只回答「这一页里有没有这本书 / 链到了哪个作品页」。
+ * 用来横向筛一批候选站——每个站的搜索地址和结构都不一样，逐个写规则太贵，
+ * 先看命中数和它链出去的详情页，再决定值不值得为它写解析。 */
+function grepPage(page, kw) {
+  const text = page.text || '';
+  const hits = [];
+  let at = text.indexOf(kw);
+  const count = [];
+  while (at !== -1) {
+    count.push(at);
+    if (hits.length < 6) hits.push(text.slice(Math.max(0, at - 90), at + kw.length + 40).replace(/\s+/g, ' '));
+    at = text.indexOf(kw, at + kw.length);
+  }
+  const links = uniq([...text.matchAll(/href=["']([^"']*(?:comic|manga|book|chapter)[^"']*)["']/gi)].map((m) => m[1])).slice(0, 12);
+  return { matched: count.length > 0, occurrences: count.length, samples: hits, links };
+}
+
 export async function sourceProbe(url) {
   const raw = url.searchParams.get('u');
   if (!raw) {
@@ -168,6 +185,24 @@ export async function sourceProbe(url) {
 
   // 1) 详情页：先按浏览器的样子打一次（本域 Referer，很多站只放行这个）
   const page = await grab(target.toString(), { ...browser, referer: origin + '/' });
+
+  // 关键词模式：只回「命中与否 + 链到哪个作品页」，不跑后面那套目录/图链探测
+  const kw = url.searchParams.get('grep');
+  if (kw) {
+    if (!page.text) {
+      return json({
+        target: target.toString(),
+        page: { status: page.status, ms: page.ms, bytes: page.bytes, headers: page.headers, snippet: page.snippet, error: page.error },
+        grep: { matched: false, occurrences: 0, samples: [], links: [] },
+      });
+    }
+    return json({
+      target: target.toString(),
+      page: { status: page.status, ms: page.ms, bytes: page.bytes, final: page.final, server: page.server },
+      grep: grepPage(page, kw),
+    });
+  }
+
   const out = {
     target: target.toString(),
     page: {
