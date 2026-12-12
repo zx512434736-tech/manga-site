@@ -38,6 +38,7 @@ import { chStoreKey, packChapter, unpackChapter, CH_STORE_TTL } from './chstore.
 import { SOURCE_TIMEOUT, fetchT, mapLimit, json, html } from './http.js';
 import { makeSession, sessionCookie, authState, authThrottled, tokenEq, AUTH_FAIL_TTL } from './auth.js';
 import { imgPath, imgHeaders, proxyImage, probeImage } from './imgproxy.js';
+import { sourceProbe } from './srcprobe.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -228,6 +229,7 @@ function routesIndex() {
         '/api/health',
         '/api/sync （GET 拉 / POST 合并提交：书架 + 阅读进度）',
         '/api/chapter?id=&src=&comic=&alt=',
+        '/api/srcprobe?u=https://站点/book/123/',
         '/img?u=',
       ],
     },
@@ -1334,6 +1336,11 @@ export default {
        * 用 HEAD 拿响应头，不下载整图。 */
       if (url.pathname === '/api/imgprobe') {
         return await probeImage(url, env);
+      }
+
+      /* ---------- 源站准入探测（从边缘打候选源，见 src/srcprobe.js） ---------- */
+      if (url.pathname === '/api/srcprobe') {
+        return await sourceProbe(url);
       }
 
       /* 走到这里的只剩 /api/comic 和 /api/chapter（其它路由都在前面），
