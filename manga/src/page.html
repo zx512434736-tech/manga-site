@@ -2653,6 +2653,50 @@
   // src/web/runtime.js
   var runtime = { cleanup: null };
 
+  // src/imgsig.js
+  var SIG_KEYS = ["st", "e"];
+  var CLOCK_SKEW_MS = 60 * 1e3;
+  function hasSig(url) {
+    return url.searchParams.has("st") && url.searchParams.has("e");
+  }
+  function sigExpiryMs(u) {
+    if (typeof u !== "string" || !u) return 0;
+    let url;
+    try {
+      url = new URL(u);
+    } catch {
+      return 0;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return 0;
+    if (!hasSig(url)) return 0;
+    const e = url.searchParams.get("e") || "";
+    if (!/^\d{9,12}$/.test(e)) return 0;
+    return Number(e) * 1e3;
+  }
+  function stripSig(u) {
+    if (typeof u !== "string" || !u) return u;
+    let url;
+    try {
+      url = new URL(u);
+    } catch {
+      return u;
+    }
+    if (!hasSig(url)) return u;
+    let changed = false;
+    for (const k of SIG_KEYS) {
+      if (url.searchParams.has(k)) {
+        url.searchParams.delete(k);
+        changed = true;
+      }
+    }
+    return changed ? url.toString() : u;
+  }
+  function healSig(u, now = Date.now()) {
+    const exp = sigExpiryMs(u);
+    if (!exp) return u;
+    return exp - CLOCK_SKEW_MS > now ? u : stripSig(u);
+  }
+
   // src/web/imgline.js
   var KEY = "mk.imgline";
   var PROXY = "proxy";
@@ -2675,11 +2719,11 @@
     }
   }
   function canonical(src) {
-    return upstreamOf(src) || "";
+    return stripSig(upstreamOf(src) || "");
   }
   function imgSrc(src) {
     if (!src) return src;
-    return imgLine() === DIRECT ? upstreamOf(src) || src : src;
+    return imgLine() === DIRECT ? healSig(upstreamOf(src) || src) : src;
   }
   function initImgLine() {
     let p;
@@ -3362,7 +3406,7 @@
         im.dataset.retry = "1";
         dbg.note(i, "err", { first: true });
         setTimeout(() => {
-          im.src = im.dataset.dsrc;
+          im.src = im.dataset.fb && im.dataset.psrc ? im.dataset.psrc : im.dataset.dsrc;
           dbg.note(i, "retry");
         }, 1200);
       });
@@ -3373,6 +3417,7 @@
         wrap.classList.remove("err");
         delete im.dataset.retry;
         delete im.dataset.fb;
+        im.dataset.dsrc = imgSrc(im.dataset.psrc || im.dataset.dsrc);
         im.src = im.dataset.dsrc;
         dbg.note(i, "src", { via: "手动重试" });
       });

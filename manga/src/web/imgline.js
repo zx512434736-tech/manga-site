@@ -16,6 +16,7 @@
 
 import { load, save } from './store.js';
 import { toast } from './env.js';
+import { healSig, stripSig } from '../imgsig.js';
 
 const KEY = 'mk.imgline';
 export const PROXY = 'proxy';
@@ -46,15 +47,18 @@ export function upstreamOf(src) {
 }
 
 /** 尺寸表、预取去重用的稳定键：不管走哪条线路，同一张图都是同一个原图地址。
- *  换了线路还能复用之前记下的宽高，页面不会因为「比例未知」重新跳一次。 */
+ *  换了线路还能复用之前记下的宽高，页面不会因为「比例未知」重新跳一次。
+ *  这里连 st/e 签名一起剥掉：签名每天换一次，留着它当键等于每天把尺寸表作废一遍。 */
 export function canonical(src) {
-  return upstreamOf(src) || '';
+  return stripSig(upstreamOf(src) || '');
 }
 
-/** 按当前线路给出真正填进 <img src> 的地址 */
+/** 按当前线路给出真正填进 <img src> 的地址。
+ *  直连时上游签名若已过期就先剥掉：图床对过期签名回 410，去掉反而 200（见 imgsig.js）。
+ *  直连失败后 reader 会退回 psrc（站内代理），那边同样会治签名，两条链路都不会黑。 */
 export function imgSrc(src) {
   if (!src) return src;
-  return imgLine() === DIRECT ? upstreamOf(src) || src : src;
+  return imgLine() === DIRECT ? healSig(upstreamOf(src) || src) : src;
 }
 
 /** 读地址栏的一次性开关：?direct=1 切直连，?direct=0 回代理。

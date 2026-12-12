@@ -408,7 +408,13 @@ import { shouldPersist } from '../sync.js';
         }
         im.dataset.retry = '1';
         dbg.note(i, 'err', { first: true });
-        setTimeout(() => { im.src = im.dataset.dsrc; dbg.note(i, 'retry'); }, 1200);
+        /* 重试优先走站内代理：fb 已置位说明这张图在直连上刚失败过，回到 dsrc 只是把
+         * 同一条坏链路再走一遍——12-12 直连图床整片 410 就是卡死在这一步出不来。
+         * 代理有边缘缓存，服务端还会给过期签名兜底（见 imgsig.js），成功率高得多。 */
+        setTimeout(() => {
+          im.src = im.dataset.fb && im.dataset.psrc ? im.dataset.psrc : im.dataset.dsrc;
+          dbg.note(i, 'retry');
+        }, 1200);
       });
       wrap.appendChild(im);
       // 缓存里已有的图可能在监听挂上之前就 complete 了，这里补一次，免得底色一直亮着
@@ -418,6 +424,8 @@ import { shouldPersist } from '../sync.js';
         wrap.classList.remove('err');
         delete im.dataset.retry;
         delete im.dataset.fb; // 手动重试：从当前线路重新走一遍（含直连→代理那次兜底）
+        // 重算一次 dsrc：页面开着跨过签名失效点（北京时间早上 8 点）时，旧地址仍然会 410
+        im.dataset.dsrc = imgSrc(im.dataset.psrc || im.dataset.dsrc);
         im.src = im.dataset.dsrc;
         dbg.note(i, 'src', { via: '手动重试' });
       });

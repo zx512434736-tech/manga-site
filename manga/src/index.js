@@ -38,6 +38,7 @@ import { chStoreKey, packChapter, unpackChapter, CH_STORE_TTL } from './chstore.
 import { SOURCE_TIMEOUT, fetchT, mapLimit, json, html } from './http.js';
 import { makeSession, sessionCookie, authState, authThrottled, tokenEq, AUTH_FAIL_TTL } from './auth.js';
 import { imgPath, imgHeaders, proxyImage, probeImage } from './imgproxy.js';
+import { healSig } from './imgsig.js';
 import { sourceProbe } from './srcprobe.js';
 
 /* ---------- 静态资源 ---------- */
@@ -263,7 +264,9 @@ function kvPutChapter(env, ctx, key, payload) {
   );
 }
 
-/** 章节响应统一从这里出：图片地址在出站时才换成 /img 代理路径，KV 里存的始终是源站原图。 */
+/** 章节响应统一从这里出：图片地址在出站时才换成 /img 代理路径，KV 里存的始终是源站原图。
+ *  出站前过一次 healSig：图床的 st/e 签名只到「当天 0 点 UTC」为止，而 KV 存 30 天、
+ *  边缘缓存 30 分钟，签名早就过期了——过期签名会让图床回 410，去掉反而 200。 */
 function chapterPayload(src, id, got, cacheState, extra) {
   const out = json({
     ok: true,
@@ -273,7 +276,7 @@ function chapterPayload(src, id, got, cacheState, extra) {
     prev: null,
     next: null,
     count: got.images.length,
-    images: got.images.map(imgPath),
+    images: got.images.map((u) => imgPath(healSig(u))),
     ...(extra || {}),
   });
   out.headers.set('x-cache', cacheState);

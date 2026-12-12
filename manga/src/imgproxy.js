@@ -12,6 +12,7 @@ import { SOURCES } from './sources.js';
 import { UA } from './ua.js';
 import { CACHE_FORMAT } from './cache.js';
 import { SEC_HEADERS, fetchT, json } from './http.js';
+import { healSig, stripSig, sigExpiryMs } from './imgsig.js';
 
 // 图片地址统一走本地代理；带版本号是为了绕开浏览器里已缓存（immutable 一年）的旧错误图
 export const IMG_VER = '2';
@@ -83,7 +84,7 @@ export const hotlinkPlaceholder = (u) => {
 /* 图片探测：只问上游「现在什么情况」，不下载整图。
  * 边缘缓存命中就直接说命中——命中还黑，那是前端的事了，跟图床无关。 */
 export async function probeImage(url, env) {
-  const raw = url.searchParams.get('u');
+  const raw = healSig(url.searchParams.get('u') || '');
   if (!raw) return json({ error: 'missing_u' }, 400);
   let target;
   try {
@@ -128,8 +129,12 @@ export async function probeImage(url, env) {
 }
 
 export async function proxyImage(url, request, env, ctx) {
-  const raw = url.searchParams.get('u');
-  if (!raw) return json({ error: 'missing_u' }, 400);
+  const raw0 = url.searchParams.get('u');
+  if (!raw0) return json({ error: 'missing_u' }, 400);
+  /* 先把过期的 st/e 剥掉再发：图床对过期签名回 410，而同一张图去掉签名反而 200
+   * （见 imgsig.js）。放在最前面还有一个好处——缓存键落在裸地址上，后续同图直接命中，
+   * 不会每 30 分钟又去撞一次 410。签名仍在有效期时原样保留，不动源站的防盗链意图。 */
+  const raw = healSig(raw0);
 
   let target;
   try {
@@ -207,6 +212,21 @@ export async function proxyImage(url, request, env, ctx) {
       got = judge(await fetchT(target.toString(), { headers: imgHeaders(target, env, false) }, IMAGE_TIMEOUT));
     } catch {
       /* 第二次还不行，就按第一次的失败原因回前端 */
+    }
+  }
+  /* 再兜一层：签名看着还有效（e 在未来）但图床照样判 410/401/403——源站换过密钥，
+   * 或者我们的时钟比图床慢。这时剥掉签名再取一次，能救一页是一页。
+   * raw === raw0 说明前面那步没剥（真剥过就没必要再来一遍）。 */
+  const sigRejected = (b) =>
+    !!b && b.error === 'upstream_failed' &&
+    (b.status === 410 || b.status === 401 || b.status === 403) &&
+    raw === raw0 && sigExpiryMs(raw0) > 0;
+  if (got.bad && sigRejected(got.bad)) {
+    const bare = stripSig(raw0);
+    try {
+      got = judge(await fetchT(bare, { headers: imgHeaders(new URL(bare), env) }, IMAGE_TIMEOUT));
+    } catch {
+      /* 剥了还不行，就按第一次的失败原因回前端 */
     }
   }
   if (got.bad) return json(got.bad, 502);
