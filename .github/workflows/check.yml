@@ -18,7 +18,12 @@ jobs:
         with:
           node-version: 20
 
-      # 项目没有运行时依赖，不需要 npm ci
+      # 运行时确实没有依赖，但 check.mjs 要重算页面产物（esbuild）、还要跑 tsc 类型检查，
+      # 两样都在 devDependencies 里。2026-12-13 之前这里写着「不需要 npm ci」，
+      # 结果 check 在 import 阶段就崩 —— 这个工作流从来没有真正绿过。
+      - name: 安装构建依赖
+        run: npm ci
+
       - name: 语法 + 解析规则回归
         run: node tools/check.mjs
 

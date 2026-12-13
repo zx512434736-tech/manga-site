@@ -3,11 +3,22 @@
 // 用法：npm run check（或 node tools/check.mjs）
 // 注意：页面现在是 src/web/ 构建出来的产物，改完模块要先 npm run build（deploy 脚本会自动跑）。
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPage } from './build-page.mjs';
+
+/* 构建脚本依赖 esbuild。缺依赖时直接 import 会抛 ERR_MODULE_NOT_FOUND 堆栈，
+ * 看着像「代码坏了」，其实只是「环境没准备好」。把这两种情况分开说，
+ * 别让下一个人对着堆栈去查代码。 */
+let buildPage;
+try {
+  ({ buildPage } = await import('./build-page.mjs'));
+} catch (err) {
+  const missing = err && (err.code === 'ERR_MODULE_NOT_FOUND' || err.code === 'MODULE_NOT_FOUND');
+  console.error(`FAIL 构建脚本加载失败：${missing ? '缺依赖（esbuild），先在 manga/ 下 npm ci' : err && err.message ? err.message : err}`);
+  process.exit(1);
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -59,7 +70,11 @@ else {
   console.error('      或把编辑器换行符设成 LF 后重新保存');
 }
 
-run('JSDoc 类型检查', [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'jsconfig.json', '--pretty', 'false']);
+/* tsc 只是「锦上添花」：它不过说明类型写得不严谨，但不该让「没装依赖」也记一次 FAIL。
+ * 产物新鲜度、语法、规则回归才是真门禁，那几项一个都不跳过。 */
+const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+if (existsSync(tsc)) run('JSDoc 类型检查', [tsc, '-p', 'jsconfig.json', '--pretty', 'false']);
+else console.log('SKIP JSDoc 类型检查（未装依赖，先在 manga/ 下 npm ci）');
 run('前端模块未定义标识符', ['tools/check-names.mjs']);
 const script = html.match(/<script>([\s\S]*?)<\/script>/);
 if (!script) {
