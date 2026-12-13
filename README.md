@@ -72,6 +72,7 @@ cd manga
 npm run check     # 全量语法（23 个 worker 模块）+ 规则冒烟 + 产物新鲜度 + 源码 LF
 npm run rules     # 用 fixtures 跑真实解析
 npm test          # 解析 / 清洗 / 同步 / 聚类 / 签名 / 账本 / 路由层（209 项）
+node tools/snapshot-api.mjs            # 可选：抓 29 项接口行为快照，重构前后 diff 用（需本地 dev 在 8801）
 ```
 
 ## 部署
