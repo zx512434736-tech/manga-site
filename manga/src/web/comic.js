@@ -11,6 +11,8 @@ import { getComic, normalize, errTip, rememberComic, staleComic, api, comicCache
 import { updMap } from './updates.js';
 import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { parseTarget } from './views.js';
+/* 标题归一与聚类是纯函数，后端聚合搜索也在用同一份（src/index.js）。 */
+import { clusterByTitle, normTitle } from '../titles.js';
 
   /* ---------------- 目录 ---------------- */
 
@@ -261,15 +263,22 @@ import { parseTarget } from './views.js';
           .catch(() => [])
       )
     ).then((lists) => {
-      const items = lists.flat();
+      /* 各源结果原样拼接的坑：与当前书同名的候选可能排在第 5 位，第 1 位是同源一条
+       * 不相关的模糊命中。先按标题聚类（组内话号多的在前，组首带 pick），再把
+       * 「与当前书名归一后完全相等」的那一组整体提到最前 —— 换源要找的正是这一组。 */
+      const items = clusterByTitle(lists.flat());
       if (!items.length) {
         body.innerHTML = '<div class="empty">没搜到同名作品（同名不同译名也算搜不到）。把源站的漫画页地址粘到下面试试。</div>';
         return;
       }
-      body.innerHTML = `<div class="grid">${items.map((c) => `
+      const want = normTitle(q);
+      const same = items.filter((it) => normTitle(it.title) === want);
+      const sameSet = new Set(same);
+      const ordered = same.concat(items.filter((it) => !sameSet.has(it)));
+      body.innerHTML = `<div class="grid">${ordered.map((c) => `
         <div class="card">
           <a href="javascript:void(0)" data-sw="${esc(c.src)}:${esc(c.id)}">
-            <div class="cover${c.cover ? '' : ' ph'}">${coverInner(imgUrl(c.cover), c.title)}</div>
+            <div class="cover${c.cover ? '' : ' ph'}">${c.pick ? '<span class="picktag">最新</span>' : ''}${coverInner(imgUrl(c.cover), c.title)}</div>
             <div class="ctitle">${esc(c.title || c.id)}</div>
             <div class="cmeta"><span class="badge">${esc(SOURCES[c.src].label)}</span>${esc(c.latest || '')}</div>
           </a>

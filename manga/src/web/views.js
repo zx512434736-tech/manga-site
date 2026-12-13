@@ -12,6 +12,7 @@ import { navHtml, tabbarHtml, bindNav } from './nav.js';
 import { openShareImage } from './share.js';
 import { openBackup } from './backup.js';
 import { openSwitch } from './comic.js';
+import { openSrcHealth } from './srchealth.js';
 // 粘地址认源：按清单里的 urlMatch 逐个试，逻辑在 addr.js（可单测）
 import { parseTarget } from './addr.js';
 
@@ -108,6 +109,7 @@ import { parseTarget } from './addr.js';
       ${navHtml(searching ? 'search' : 'home', q)}
       <div class="wrap">
         <div id="srcwarn" hidden></div>
+        ${searching ? '' : '<div class="srcrow"><button class="srcbtn" id="srcHealthBtn" title="看最近 7 天各源的回源失败记录（账本，不是此刻状态）">源健康 · 最近 7 天</button></div>'}
         ${searching
           ? `<h2 class="sec" style="margin-top:6px">“${esc(q)}”的结果 <span class="smeta" id="smeta"></span></h2>
              <div class="grid" id="results"><div class="empty">所有源一起搜…</div></div>
@@ -208,6 +210,9 @@ import { parseTarget } from './addr.js';
     if (moreBtn) moreBtn.onclick = openBackup;
     const shareBtn = document.getElementById('shareBtn');
     if (shareBtn) shareBtn.onclick = openShareImage;
+    // 账本只在点这里（或 ?src=1）时才读：不走常规渲染，首页不该多读几十个 KV 键
+    const srcHealthBtn = document.getElementById('srcHealthBtn');
+    if (srcHealthBtn) srcHealthBtn.onclick = openSrcHealth;
 
     async function submit(v) {
       v = (v || '').trim();

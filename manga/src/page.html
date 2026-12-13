@@ -331,6 +331,22 @@
     border:1px solid rgba(255,196,120,.22);color:#ffd9a8;font-size:13px;line-height:1.7}
   .srcwarn .dim{display:block;margin-top:3px;font-size:12px;color:#b99b76}
 
+  /* ---- 源健康面板（src/web/srchealth.js）----
+     书架页只留一个 12px 的下划线入口，不占视觉；面板里按天列失败，正常日用淡色。 */
+  .srcrow{margin:0 2px 10px;text-align:right}
+  .srcbtn{background:none;border:0;padding:2px 0;color:var(--dim);font:inherit;font-size:12px;
+    cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .srcbtn:hover{color:var(--txt)}
+  .srblock{margin-top:18px}
+  .srname{font-size:13.5px;font-weight:600;margin-bottom:4px}
+  .srname .dim{font-weight:400;font-size:12px}
+  .srrow{display:flex;gap:10px;align-items:flex-start;padding:6px 0;
+    border-top:1px dashed var(--line);font-size:12.5px}
+  .srday{flex:0 0 40px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .srval{flex:1;display:flex;flex-wrap:wrap;gap:7px;color:var(--dim);line-height:1.6}
+  .srb{padding:0 7px;border-radius:6px;background:rgba(255,120,120,.12);color:#ffb3b3;cursor:help}
+  .srb-warn{background:rgba(255,196,120,.12);color:#ffd9a8}
+
   #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,18px);background:rgba(10,14,26,.92);
     border:1px solid var(--line);padding:10px 18px;border-radius:999px;font-size:13px;opacity:0;
     -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
@@ -1263,9 +1279,9 @@
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
     const d = /* @__PURE__ */ new Date();
-    const pad = (n) => String(n).padStart(2, "0");
+    const pad2 = (n) => String(n).padStart(2, "0");
     a.href = url;
-    a.download = `manga-shelf-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+    a.download = `manga-shelf-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1587,10 +1603,10 @@
     const list = sortedForShare();
     const items = list.slice(0, SHARE_MAX);
     const covers = await mapLimit(items, 8, (c) => loadCover(imgUrl(c.cover)));
-    const pad = SHARE_PAD;
+    const pad2 = SHARE_PAD;
     const gap = SHARE_GAP;
     const cols = SHARE_COLS;
-    const cellW = Math.floor((SHARE_W - pad * 2 - gap * (cols - 1)) / cols);
+    const cellW = Math.floor((SHARE_W - pad2 * 2 - gap * (cols - 1)) / cols);
     const coverH = Math.round(cellW * 1.4);
     const cellH = coverH + 16 + 2 * 30;
     const rows = Math.ceil(items.length / cols);
@@ -1606,7 +1622,7 @@
     paintGlow(ctx, -40, -60, 820, "rgba(94,234,212,.16)");
     paintGlow(ctx, SHARE_W + 60, 120, 880, "rgba(167,139,250,.17)");
     paintGlow(ctx, SHARE_W * 0.55, H + 80, 900, "rgba(255,92,173,.10)");
-    const lx = pad;
+    const lx = pad2;
     const ly = 58;
     const ls = 58;
     roundRect(ctx, lx, ly, ls, ls, 17);
@@ -1628,26 +1644,26 @@
     ctx.font = "800 46px " + SHARE_FONT;
     ctx.fillText("我的书架", lx + ls + 22, ly + 38);
     const d = /* @__PURE__ */ new Date();
-    const pad2 = (n) => String(n).padStart(2, "0");
-    const dateStr = `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+    const pad22 = (n) => String(n).padStart(2, "0");
+    const dateStr = `${d.getFullYear()}.${pad22(d.getMonth() + 1)}.${pad22(d.getDate())}`;
     ctx.fillStyle = "#93a0b8";
     ctx.font = "22px " + SHARE_FONT;
     ctx.fillText(`${list.length} 部收藏 · ${dateStr}`, lx + ls + 23, ly + 76);
     ctx.textAlign = "right";
     ctx.fillStyle = "rgba(147,160,184,.9)";
     ctx.font = "600 21px " + SHARE_FONT;
-    ctx.fillText("漫栈", SHARE_W - pad, ly + 34);
+    ctx.fillText("漫栈", SHARE_W - pad2, ly + 34);
     ctx.fillStyle = "rgba(147,160,184,.55)";
     ctx.font = "17px " + SHARE_FONT;
-    ctx.fillText(location.host, SHARE_W - pad, ly + 66);
+    ctx.fillText(location.host, SHARE_W - pad2, ly + 66);
     ctx.beginPath();
-    ctx.moveTo(pad, headH - 26);
-    ctx.lineTo(SHARE_W - pad, headH - 26);
+    ctx.moveTo(pad2, headH - 26);
+    ctx.lineTo(SHARE_W - pad2, headH - 26);
     ctx.strokeStyle = "rgba(255,255,255,.12)";
     ctx.lineWidth = 1;
     ctx.stroke();
     items.forEach((c, i) => {
-      const x = pad + i % cols * (cellW + gap);
+      const x = pad2 + i % cols * (cellW + gap);
       const y = headH + Math.floor(i / cols) * (cellH + 30);
       const img = covers[i];
       if (img) drawCover(ctx, img, x, y, cellW, coverH, 14);
@@ -1662,19 +1678,19 @@
     });
     const fy = H - 52;
     ctx.beginPath();
-    ctx.moveTo(pad, fy - 30);
-    ctx.lineTo(SHARE_W - pad, fy - 30);
+    ctx.moveTo(pad2, fy - 30);
+    ctx.lineTo(SHARE_W - pad2, fy - 30);
     ctx.strokeStyle = "rgba(255,255,255,.10)";
     ctx.stroke();
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(147,160,184,.85)";
     ctx.font = "20px " + SHARE_FONT;
-    ctx.fillText("漫栈 · 自用漫画书架", pad, fy);
+    ctx.fillText("漫栈 · 自用漫画书架", pad2, fy);
     ctx.textAlign = "right";
     ctx.fillStyle = "rgba(147,160,184,.6)";
     ctx.font = "18px " + SHARE_FONT;
     const rest = list.length - items.length;
-    ctx.fillText(rest > 0 ? `另有 ${rest} 部未展示` : `共 ${list.length} 部`, SHARE_W - pad, fy);
+    ctx.fillText(rest > 0 ? `另有 ${rest} 部未展示` : `共 ${list.length} 部`, SHARE_W - pad2, fy);
     const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
     if (!blob) throw new Error("浏览器没能导出这张图");
     return { blob, w: SHARE_W, h: H, total: list.length, shown: items.length, dateStr };
@@ -1754,6 +1770,69 @@
         </div>`;
       m.querySelector(".close").onclick = close;
     });
+  }
+
+  // src/titles.js
+  var PAIRS = "傭佣 偵侦 銀银 與与 計计 劃划 機机 獨独 龍龙 劍剑 戰战 門门 學学 園园 國国 圖图 書书 話话 語语 說说 讀读 記记 論论 誰谁 過过 還还 這这 進进 遠远 邊边 問问 間间 陰阴 陽阳 險险 際际 陸陆 隊队 難难 雞鸡 鳥鸟 魚鱼 馬马 車车 長长 東东 亞亚 見见 讓让 愛爱 兒儿 獸兽 靈灵 島岛 風风 雲云 飛飞 醫医 師师 強强 點点 樣样 實实 對对 頭头 體体 開开 關关 無无 為为 將将 軍军 帶带 張张 夢梦 鄉乡 親亲 覺觉 聽听 響响 頁页 願愿 額额 題题 類类 顯显 驚惊 驗验 鬥斗 亂乱 爭争 爾尔 塵尘 盡尽 層层 歲岁 歷历 歸归 殘残 殺杀 氣气 漢汉 滿满 漸渐 灣湾 烏乌 熱热 燈灯 營营 爺爷 牆墙 獎奖 現现 環环 產产 畫画 異异 當当 療疗 癡痴 發发 監监 盤盘 眾众 確确 礎础 禮礼 禪禅 離离 種种 積积 稱称 穩稳 窮穷 競竞 筆笔 節节 範范 簡简 籃篮 紀纪 純纯 級级 紙纸 緊紧 線线 練练 總总 績绩 繼继 續续 罷罢 羅罗 義义 習习 聖圣 聞闻 聯联 聲声 職职 脫脱 腦脑 臉脸 臨临 舉举 舊旧 艦舰 藝艺 藥药 蘇苏 蘭兰 處处 號号 蟲虫 術术 衛卫 裝装 複复 觀观 規规 視视 覽览 觸触 訂订 訊讯 討讨 訓训 託托 訪访 設设 許许 訴诉 診诊 詞词 試试 詩诗 詳详 認认 誕诞 誠诚 誌志 誤误 課课 調调 談谈 請请 諾诺 謀谋 講讲 謝谢 證证 識识 譯译 護护 變变 讚赞 貝贝 負负 財财 責责 貴贵 買买 費费 資资 賊贼 賞赏 質质 購购 賽赛 贊赞 贈赠 趕赶 趙赵 趨趋 跡迹 踐践 蹤踪 躍跃 軀躯 輔辅 輕轻 載载 較较 輛辆 輪轮 輸输 轉转 轟轰 辦办 農农 迴回 週周 遊游 運运 達达 違违 遙遥 適适 選选 遺遗 遷迁 鄰邻 鄭郑 釋释 針针 鈴铃 鉛铅 銅铜 鋼钢 錄录 錢钱 錦锦 鍾钟 鐘钟 鐵铁 閃闪 閉闭 閒闲 閱阅 闊阔 陣阵 階阶 隨随 隱隐 雖虽 雙双 雜杂 霧雾 靜静 頂顶 項项 順顺 須须 頓顿 領领 頻频 顆颗 顧顾 飯饭 飲饮 養养 餓饿 館馆 駐驻 騎骑 騰腾 驅驱 髒脏 鬧闹 鬱郁 麗丽 黨党 齒齿";
+  var FOLD = /* @__PURE__ */ Object.create(null);
+  for (const p of PAIRS.split(" ")) {
+    if (p.length === 2) FOLD[p[0]] = p[1];
+  }
+  function normTitle(s) {
+    const t = String(s == null ? "" : s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    if (!t) return "";
+    let out = "";
+    for (const ch of t) out += FOLD[ch] || ch;
+    return out.replace(/[之的]/g, "");
+  }
+  var END_RANK = 1e6;
+  function chapRank(latest) {
+    const t = String(latest == null ? "" : latest);
+    if (!t) return null;
+    const hits = [...t.matchAll(/第\s*([0-9]+(?:\.[0-9]+)?)\s*[话話回章集卷]/g)];
+    if (hits.length) return Number(hits[hits.length - 1][1]);
+    if (/最終話|最终话|完[结結]/.test(t)) return END_RANK;
+    if (/全\s*一\s*[卷話话]/.test(t)) return 1;
+    const n = /([0-9]+)/.exec(t);
+    return n ? Number(n[1]) : null;
+  }
+  function clusterByTitle(items) {
+    const groups = /* @__PURE__ */ new Map();
+    const order = [];
+    let anon = 0;
+    (items || []).forEach((it, i) => {
+      const key = normTitle(it.title) || "\0" + anon++;
+      let g = groups.get(key);
+      if (!g) {
+        g = { rows: [] };
+        groups.set(key, g);
+        order.push(g);
+      }
+      g.rows.push({ it, i, rank: chapRank(it.latest) });
+    });
+    const out = [];
+    for (const g of order) {
+      const seen = /* @__PURE__ */ new Set();
+      const rows = g.rows.filter((r) => {
+        if (r.rank == null) return true;
+        const k = r.it.src + "|" + r.rank;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      rows.sort((a, b) => {
+        if (a.rank == null && b.rank == null) return a.i - b.i;
+        if (a.rank == null) return 1;
+        if (b.rank == null) return -1;
+        return b.rank - a.rank || a.i - b.i;
+      });
+      const list = rows.map((r) => r.it);
+      if (rows.length > 1 && rows[0].rank != null && rows[1].rank != null && rows[0].rank > rows[1].rank) {
+        list[0] = { ...list[0], pick: true };
+      }
+      out.push(...list);
+    }
+    return out;
   }
 
   // src/web/comic.js
@@ -1964,15 +2043,19 @@
         (k) => api("/api/search?q=" + encodeURIComponent(q) + "&src=" + k).then((d) => (d.items || []).map((it) => ({ ...it, src: k, label: SOURCES[k].label }))).catch(() => [])
       )
     ).then((lists) => {
-      const items = lists.flat();
+      const items = clusterByTitle(lists.flat());
       if (!items.length) {
         body.innerHTML = '<div class="empty">没搜到同名作品（同名不同译名也算搜不到）。把源站的漫画页地址粘到下面试试。</div>';
         return;
       }
-      body.innerHTML = `<div class="grid">${items.map((c) => `
+      const want = normTitle(q);
+      const same = items.filter((it) => normTitle(it.title) === want);
+      const sameSet = new Set(same);
+      const ordered = same.concat(items.filter((it) => !sameSet.has(it)));
+      body.innerHTML = `<div class="grid">${ordered.map((c) => `
         <div class="card">
           <a href="javascript:void(0)" data-sw="${esc(c.src)}:${esc(c.id)}">
-            <div class="cover${c.cover ? "" : " ph"}">${coverInner(imgUrl(c.cover), c.title)}</div>
+            <div class="cover${c.cover ? "" : " ph"}">${c.pick ? '<span class="picktag">最新</span>' : ""}${coverInner(imgUrl(c.cover), c.title)}</div>
             <div class="ctitle">${esc(c.title || c.id)}</div>
             <div class="cmeta"><span class="badge">${esc(SOURCES[c.src].label)}</span>${esc(c.latest || "")}</div>
           </a>
@@ -2079,6 +2162,111 @@
     location.hash = "#/c/" + newSrc + "/" + newId;
   }
 
+  // src/web/srchist.js
+  function summarize(history2, srcKeys, days) {
+    const h = history2 || {};
+    const wantDays = days || Object.keys(h).sort().reverse();
+    let keys = srcKeys;
+    if (!keys || !keys.length) {
+      keys = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const day of wantDays) {
+        for (const k of Object.keys(h[day] || {})) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            keys.push(k);
+          }
+        }
+      }
+    }
+    const out = [];
+    for (const key of keys) {
+      const rows = [];
+      for (const day of wantDays) {
+        const perSrc = (h[day] || {})[key];
+        if (!perSrc) continue;
+        let okN = 0;
+        const bad = [];
+        for (const op of Object.keys(perSrc)) {
+          const byState = perSrc[op] || {};
+          for (const state of Object.keys(byState)) {
+            const rec = byState[state] || {};
+            const n = Number(rec.n) || 0;
+            if (!n) continue;
+            if (state === "ok") {
+              okN += n;
+              continue;
+            }
+            bad.push({ op, state, n, last: Number(rec.last) || 0 });
+          }
+        }
+        if (!bad.length && !okN) continue;
+        bad.sort((a, b) => b.n - a.n || String(a.op).localeCompare(String(b.op)));
+        rows.push({ day, okN, bad });
+      }
+      out.push({ key, rows });
+    }
+    return out;
+  }
+  function fmtDay(day) {
+    const s = String(day || "");
+    return s.length === 8 ? s.slice(4, 6) + "/" + s.slice(6) : s;
+  }
+
+  // src/web/srchealth.js
+  var OP = { ...OP_CN, updates: "更新检查" };
+  var STATE = { ok: "正常", fallback: "回源失败·用旧清单", ...FAIL_CN };
+  var pad = (n) => String(n).padStart(2, "0");
+  var fmtStamp = (ts) => {
+    if (!ts) return "";
+    const d = new Date(Number(ts));
+    if (Number.isNaN(d.getTime())) return "";
+    return d.getMonth() + 1 + "/" + d.getDate() + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  };
+  function bodyHtml(history2, sources) {
+    const h = history2 || {};
+    const days = Object.keys(h).sort().reverse();
+    if (!days.length) {
+      return '<div class="empty">最近 7 天没有账本记录。可能是这几天所有请求都命中了缓存（缓存命中不记账），也可能是刚部署还没跨天。</div>';
+    }
+    const list = sources || [];
+    const label = new Map(list.map((s) => [s.key, s.label || s.key]));
+    const sum = summarize(h, list.map((s) => s.key), days);
+    const blocks = sum.map(({ key, rows }) => {
+      const lines = rows.map((r) => {
+        const val = r.bad.length ? r.bad.map((b) => `<span class="srb${b.state === "fallback" ? " srb-warn" : ""}" title="${esc(fmtStamp(b.last))}">${esc((OP[b.op] || b.op) + " " + (STATE[b.state] || b.state) + " " + b.n + " 次")}</span>`).join("") : `回源 ${r.okN} 次，正常`;
+        return `<div class="srrow"><span class="srday">${esc(fmtDay(r.day))}</span><span class="srval">${val}</span></div>`;
+      }).join("");
+      return `<div class="srblock"><div class="srname">${esc(label.get(key) || key)} <span class="dim">${esc(key)}</span></div>${lines || '<div class="srrow"><span class="srday">—</span><span class="srval">这 7 天没有回源失败</span></div>'}</div>`;
+    }).join("");
+    return blocks || '<div class="empty">没读到源清单。</div>';
+  }
+  async function openSrcHealth() {
+    const mask = document.createElement("div");
+    mask.className = "mask";
+    mask.innerHTML = `
+    <div class="sheet">
+      <button class="btn close" id="shClose">关闭</button>
+      <h3>源健康 · 最近 7 天</h3>
+      <div class="sub">只记真正回源过的失败：边缘缓存命中、章节清单来自 KV 都不算，作品下架也不算。
+        按北京时间分天，鼠标停在色块上能看到最后一次的时间。日期越新越靠上。</div>
+      <div id="shBody"><div class="empty">读取中…</div></div>
+    </div>`;
+    document.body.appendChild(mask);
+    const close = openDialog(mask);
+    mask.onclick = (e) => {
+      if (e.target === mask) close();
+    };
+    mask.querySelector("#shClose").onclick = close;
+    const body = mask.querySelector("#shBody");
+    try {
+      const data = await api("/api/sources?history=7");
+      body.innerHTML = bodyHtml(data.history || {}, data.sources || []);
+    } catch (e) {
+      body.innerHTML = `<div class="empty">读不到账本：${esc(e.message)}。账本要 KV 与鉴权都正常才读得到。</div>`;
+    }
+  }
+
   // src/web/addr.js
   var RETIRED = /(?:kukuc\.co|baozimh\w*\.com)\/comic\/([A-Za-z0-9_-]+)/i;
   function parseTarget(v) {
@@ -2176,6 +2364,7 @@
       ${navHtml(searching ? "search" : "home", q)}
       <div class="wrap">
         <div id="srcwarn" hidden></div>
+        ${searching ? "" : '<div class="srcrow"><button class="srcbtn" id="srcHealthBtn" title="看最近 7 天各源的回源失败记录（账本，不是此刻状态）">源健康 · 最近 7 天</button></div>'}
         ${searching ? `<h2 class="sec" style="margin-top:6px">“${esc(q)}”的结果 <span class="smeta" id="smeta"></span></h2>
              <div class="grid" id="results"><div class="empty">所有源一起搜…</div></div>
              <p class="back"><a href="#/">← 返回书架</a></p>` : `${heroHtml}
@@ -2269,6 +2458,8 @@
     if (moreBtn) moreBtn.onclick = openBackup;
     const shareBtn = document.getElementById("shareBtn");
     if (shareBtn) shareBtn.onclick = openShareImage;
+    const srcHealthBtn = document.getElementById("srcHealthBtn");
+    if (srcHealthBtn) srcHealthBtn.onclick = openSrcHealth;
     async function submit(v) {
       v = (v || "").trim();
       if (!v) return;
@@ -3997,6 +4188,7 @@
   }
   initImgLine();
   route();
+  if (/[?&]src=1(?:&|$)/.test(location.search)) openSrcHealth();
 })();</script>
 </body>
 </html>

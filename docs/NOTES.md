@@ -357,7 +357,7 @@ W漫画的全在后。搜「少年佣兵」时同一部作品一个在第 1 位�
 
 ### 现在长什么样
 
-- **源码**：`src/web/*.js`（16 个 ES 模块）+ `src/web/index.template.html`（HTML + CSS + 一个
+- **源码**：`src/web/*.js`（23 个 ES 模块）+ `src/web/index.template.html`（HTML + CSS + 一个
   `/*__APP_JS__*/` 占位）。
 - **产物**：`src/page.html`。Worker 仍然 `import PAGE from './page.html'`，靠 wrangler 的
   `[[rules]] type = "Text"` 打进去 —— 它不认识「构建」这一步，所以**产物必须提交**。
@@ -392,10 +392,12 @@ npm run deploy  # = build + check + test + wrangler deploy
 | `backup.js` | 导出 / 导入 JSON、备份弹层 |
 | `nav.js` | 页头、底部 Tab、导航绑定 |
 | `addr.js` | 粘地址认源：按源清单里的 `urlMatch` 逐个试，纯函数、可单测（`test/addr.test.mjs`） |
+| `srchist.js` | 源账本 → 「按源、按天」的摘要：哪些结果算失败、`ok` 怎么计数。零依赖、可单测（`test/srchist.test.mjs`） |
 | `views.js` | 书架页、搜索页、更新榜（地址识别已挪去 `addr.js`） |
+| `srchealth.js` | 源健康面板：页头入口与 `?src=1` 都开它；只有点了才读 `/api/sources?history=7`，不进常规渲染 |
 | `comic.js` | 目录页、章节格子、换源 |
 | `imgline.js` | 图片线路（站内代理 / 直连图床）开关、`upstreamOf` / `canonical` / `imgSrc`、`?direct=` 一次性参数 |
-| `reader.js` | 取章节、预取、阅读器（640 行，最大的一块） |
+| `reader.js` | 取章节、预取、阅读器（949 行，最大的一块） |
 | `router.js` / `main.js` | 路由分发 / 启动（同步、迁移、SW 注册） |
 
 模块之间有环（如 `views ↔ backup ↔ sync`、`views ↔ comic`、`views ↔ nav`），
@@ -886,6 +888,8 @@ wmanhua 5971  → 海贼王              405 话 / raw 444（二次接口）
 
 **读**：`/api/sources?history=7`（1–30 天）。不带 `history` 不返回，否则首页每次多读几十个
 KV 键。形状 `{日期:{src:{op:{state:{n,last}}}}}`，按**北京时间**分桶，保留 60 天。
+前端入口：书架页那个「源健康 · 最近 7 天」，或地址带 `?src=1`（`srchealth.js`；
+只有点了才请求，不进常规渲染路径）。
 
 **局限**：写入是 read-modify-write，KV 没有原子自增，高频时会丢计数。只用来判趋势；要精确
 计数得换 Durable Object，单用户场景不值得。

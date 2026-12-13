@@ -9,6 +9,7 @@ import { syncNow, pushSync, SYNC_PULL_EVERY, SYNC_PULL_MIN, SYNC_PUSH_EVERY } fr
 import { READ_KEEP, pruneRead } from './history.js';
 import { route } from './router.js';
 import { initImgLine } from './imgline.js';
+import { openSrcHealth } from './srchealth.js';
 
   window.addEventListener('hashchange', route);
 
@@ -54,3 +55,7 @@ import { initImgLine } from './imgline.js';
   initImgLine();
 
   route();
+
+  /* ?src=1 是诊断入口：直接打开源健康面板。参数不动（方便截图、复述给对方听），
+   * 只在启动时看一次 —— hashchange 不会再弹。 */
+  if (/[?&]src=1(?:&|$)/.test(location.search)) openSrcHealth();

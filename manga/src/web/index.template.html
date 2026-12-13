@@ -331,6 +331,22 @@
     border:1px solid rgba(255,196,120,.22);color:#ffd9a8;font-size:13px;line-height:1.7}
   .srcwarn .dim{display:block;margin-top:3px;font-size:12px;color:#b99b76}
 
+  /* ---- 源健康面板（src/web/srchealth.js）----
+     书架页只留一个 12px 的下划线入口，不占视觉；面板里按天列失败，正常日用淡色。 */
+  .srcrow{margin:0 2px 10px;text-align:right}
+  .srcbtn{background:none;border:0;padding:2px 0;color:var(--dim);font:inherit;font-size:12px;
+    cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .srcbtn:hover{color:var(--txt)}
+  .srblock{margin-top:18px}
+  .srname{font-size:13.5px;font-weight:600;margin-bottom:4px}
+  .srname .dim{font-weight:400;font-size:12px}
+  .srrow{display:flex;gap:10px;align-items:flex-start;padding:6px 0;
+    border-top:1px dashed var(--line);font-size:12.5px}
+  .srday{flex:0 0 40px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .srval{flex:1;display:flex;flex-wrap:wrap;gap:7px;color:var(--dim);line-height:1.6}
+  .srb{padding:0 7px;border-radius:6px;background:rgba(255,120,120,.12);color:#ffb3b3;cursor:help}
+  .srb-warn{background:rgba(255,196,120,.12);color:#ffd9a8}
+
   #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,18px);background:rgba(10,14,26,.92);
     border:1px solid var(--line);padding:10px 18px;border-radius:999px;font-size:13px;opacity:0;
     -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
