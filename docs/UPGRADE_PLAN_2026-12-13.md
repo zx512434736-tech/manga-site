@@ -12,9 +12,9 @@
 
 | 批次 | 解决的问题 | 内容 | 成本 | 可独立发布 |
 |---|---|---|---|---|
-| **一、对账** | 文档说的和代码做的已经差了一倍；CI 一次都没绿过；135 行文档改动裸奔 | R1–R3 | ~1 小时 | 不需要部署 |
-| **二、收口** | 源账本记了但没人看；换源候选还是原样拼接 | U1–U2 | ~1 天 | 可以，且不动 `rules.js` → 缓存不冷 |
-| **三、结构** | `dispatch` 745 行 / 20 个端点堆成一个函数，改一处要读全程 | H1–H2 | ~1–1.5 天 | 可以，验证等价后 |
+| ~~一、对账~~ | （已完成 `1b8bf44`…`4cc0862`，CI run #7 绿；原定：文档与代码差一倍、CI 自 12-06 起失效） | R1–R3 | — | — |
+| ~~二、收口~~ | （已完成 `57da8ca`，线上 `215307d5`，CI run #8 绿） | U1–U2 | — | — |
+| ~~三、结构~~ | （已完成 `6242e8f`） | H1–H2 | — | — |
 
 **挂起**（有触发条件，不占这轮）：译名别名表、直链预热、真机性能采样。理由见第 5 节。
 
@@ -31,7 +31,7 @@
 | 源数量 | 2（`wmh1234` / `wmanhua`） | README 已对 | — |
 | 未提交改动 | `PRODUCT_INTRO.md` +135 / −104；`_verify/` 9 张 PNG 3.9MB 未跟踪 | — | 存量裸奔 |
 | 源账本前端消费 | **0 处**（后端 `/api/sources?history` 已实现） | — | 闭环缺最后一环 |
-| CI | **从未绿过**（见 R1） | 「push / PR 自动跑 check + 单测」 | 事实性失效 |
+| CI | **12-06 之后结构上失效**（run 4–6 连续失败；run 1–3 是绿的，见 R1） | 「push / PR 自动跑 check + 单测」 | 事实性失效 |
 
 ---
 
@@ -122,19 +122,30 @@
 
 **证据**：`dispatch` 876–1621 行，20 个 `pathname ===` 分支串在一个 try 里；12-08 已经成功拆出 `auth.js`（135 行 + 独立单测），路径是通的。
 
-**做法（按域拆文件，只搬家）**
+**做法（按域拆文件，只搬家）** —— ✅ 已完成（`6242e8f`），实际落地的比草案少两个文件：
+草案按端点拆（comic / chapter 各一个文件），实际按**域**拆：comic 与 chapter 共用 src 校验、
+`cacheTag` 缓存键与 KV 兜底，拆开只会在两个文件里各抄一遍。
+
 ```
-src/routes/static.js    manifest / icon.svg / icon-180 / robots / sw.js / 410
-src/routes/page.js      解锁 POST / 首页壳 / ETag 304 / 会话换发
-src/routes/comic.js     /api/comic
-src/routes/chapter.js   /api/chapter（含 KV 兜底）
-src/routes/search.js    /api/search（聚合 + 聚类）
-src/routes/recent.js    /api/recent + /api/updates + Cron 共用
-src/routes/sync.js      /api/sync
-src/routes/health.js    /api/health /api/sources /api/srcprobe /api/imgprobe
-src/routes/img.js       /img
+src/app.js             共享逻辑（806 行）：解析 / 回源 / 健康度 / 缓存键 / 章节清单 / 聚合抓取
+src/routes/static.js   manifest / icon.svg / icon-180 / robots / sw.js / 410
+src/routes/pages.js    解锁 POST / 首页壳 / ETag 304 / 会话换发 / ping
+src/routes/ops.js      /api/health /api/sources
+src/routes/discover.js /api/search / /api/recent / /api/updates
+src/routes/sync.js     /api/sync
+src/routes/media.js    /img / /api/imgprobe / /api/srcprobe
+src/routes/reading.js  src 校验 + /api/comic / /api/chapter + 未知路径 404
 ```
-`index.js` 只剩 `export default { fetch, scheduled }` 与 `tallySourceOutcomes` 那层包装。
+`index.js` 1675 → 161 行，只剩鉴权关卡、路由顺序（`ops → discover → sync → media → reading`）、
+`tallySourceOutcomes` 包装与 Cron。
+
+**实测结论（两处与草案相反，都是实际跑出来才知道的）**
+- 草案约束 3 说「这批不动 rules.js，边缘缓存不会冷」——**不成立**。`PARSER_SIG` 是 `String(fn)`
+  算的，拿的是打包后源码文本，模块图一变指纹就变：`chapters.js` 一字未改，`APP_EPOCH`
+  从 `p1blvy86` 变 `paqkes0`，`cacheTag` 跟着变。边缘缓存与浏览器目录缓存各冷一次。
+- 验收方式换成了更强的：改前采 **29 项接口快照**（状态码 / 关键头 / body 哈希，只抹 ts/age/ms），
+  拆后逐行 diff → **27 项逐字节一致**，只有页面 200/304 两行因上一条而变；另做「旧 index.js
+  每一行是否逐字出现在新文件里」的核对，未出现的 19 行全是旧 import 与两个被重写的段落注释。
 
 **四条不能碰的约束（写进代码注释）**
 1. 账本靠 `fetch` 外层包装 `tallySourceOutcomes` 记账 —— **别把 `export default` 的 fetch 换回直接路由**，否则账本静默失效。
@@ -148,6 +159,14 @@ src/routes/img.js       /img
 ### H2. 路由层补测试（半天）
 
 **证据**：14 个测试文件全是纯函数模块（titles / chapters / sync / imgsig / srclog / srcprobe …），`dispatch` 的分支**一条都没测**：403 / 401 / 429 / 404 / 410 / 304 / ETag / 302 换发全靠手测。
+
+**结果（`6242e8f`，193 → 209 项）**：`test/routes.test.mjs` 16 条，覆盖 404 带路由清单、
+`missing_src` 与 `bad_src` 分开报、`bad_id` 在回源前拦住、`/img` 缺参 400 与白名单外 403、
+缺 `q` / 坏 `list`、`/api/sources` 无记录时全 `unknown`、`/api/health` 没 KV 时 `stale`、
+`/api/sync` 的 500 / 200 / 400 / 413 / 合并写入，以及「每个 handler 不命中必须 return null」。
+**仍靠本地 dev 手测的**：401 / 429 / 304 / 410 / 302 换发 —— 它们在 `dispatch` 与 `pages.js` 里，
+需要 `page.html` 与鉴权状态，要么上 `vitest-pool-workers`（新增依赖），要么保持现状。
+按「测试空白优先于整洁」的原则，先补能补的，这一条留在待办。
 
 **做法**：`test/routes.test.mjs`，最小 fake env（`SITE_TOKEN`、`FEED` 用 Map stub、`caches` 用 Map 模拟 Cache API），断言：
 - 无令牌 `/api/ping` 通、`/api/comic` 403；
