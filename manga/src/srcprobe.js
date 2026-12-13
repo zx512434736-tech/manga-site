@@ -12,12 +12,24 @@
  * 用法：
  *   /api/srcprobe?u=https://站点/book/123/
  *   /api/srcprobe?u=<详情页>&c=<章节页>   // 目录页里没链出章节地址时手动指定
+ *
+ * 章节判定（verdict.reason）分三种，后两种必须分清：
+ *   ok                    找到章节链接（<li data-chapter> / href=…/chapter/… / <option value> 任一命中）
+ *   unrecognized-structure 页面里明明有话号，但没有一处匹配已知形态 —— 是探测器不认识，
+ *                         补一条选择器就能救，不是源站的问题
+ *   no-chapter-content     真的没有话号 —— 才可能是 JS 渲染 / 已下架 / 单话作品
+ *   把前者当后者，会把可用源判死（狗漫画 2397 话就是这么被误判成「目录由 JS 渲染」的）。
  */
 
 import { UA, MOBILE_UA } from './ua.js';
 import { fetchT, json } from './http.js';
 
 const PROBE_TIMEOUT = 15000;
+
+/* 只解码前 400KB：正则只需要这么多，响应也不用回传全文。
+ * 但这个上限必须让人看得见——换成更大的页面，目录就可能落在截断之后。
+ * 下方的 verdict 会把「被截断」如实报出来，别让它变成静默的假阴性。 */
+const SCAN_BYTES = 400 * 1024;
 
 const errText = (e) => (e && e.timeout ? 'timeout' : String((e && e.message) || e));
 
@@ -32,7 +44,7 @@ async function grab(target, headers, ms = PROBE_TIMEOUT) {
     const r = await fetchT(target, { headers, redirect: 'follow' }, ms);
     const buf = await r.arrayBuffer();
     const bytes = buf.byteLength;
-    const text = new TextDecoder('utf-8').decode(buf.slice(0, 400 * 1024));
+    const text = new TextDecoder('utf-8').decode(buf.slice(0, SCAN_BYTES));
     const fp = {};
     for (const k of FINGERPRINT_HEADERS) {
       const v = r.headers.get(k);
@@ -65,10 +77,29 @@ function metaOf(text, key) {
 
 const uniq = (arr) => [...new Set(arr)];
 
-/** 目录：老模板是 <li data-chapter>，新模板可能只有 href。两种都数一遍，别只信一种 */
-function chaptersOf(html, base) {
+/* 「第12话 / 第 12 話 / 12话」都算话号。
+ * 用它判断「这页里到底有没有目录文本」——这和「我们的正则认不认它的链接形态」
+ * 是两件完全不同的事，混成一件就会把活源判死（狗漫画就是这么被误判下线的）。 */
+const CHAPTER_TITLE = /第\s*\d+\s*[话話回集卷]|(?<![\d第])\d{1,4}\s*[话話]/;
+const CHAPTER_TITLE_G = new RegExp(CHAPTER_TITLE.source, 'g');
+
+/** 目录：老模板是 <li data-chapter>，新模板只有 href，还有把整份目录塞进
+ *  <select><option value="…">第N話</option></select> 的（狗漫画 800 条就是这么藏的）。
+ *  三种都数一遍——只认一种，遇到别的形态就会报「目录由 JS 渲染」，把可用源判死。 */
+export function chaptersOf(html, base) {
   const withData = [...html.matchAll(/<li[^>]*data-chapter=["']([^"']+)["']/gi)].length;
+
   const hrefs = uniq([...html.matchAll(/href=["']([^"']*\/chapter\/[^"']+)["']/gi)].map((m) => m[1]));
+
+  /* option 的判据是「文本里有话号」，不是「路径像章节」：各站路径形态完全不可预测
+   * （/p/AbC123、/read/xxx、/c/12 …）。语言切换、排序之类的 option 文本没有话号，
+   * 会被这条自然滤掉。 */
+  const options = uniq(
+    [...html.matchAll(/<option[^>]+value=["']([^"']{4,200})["'][^>]*>([^<]{0,80})</gi)]
+      .filter((m) => CHAPTER_TITLE.test(m[2]))
+      .map((m) => m[1])
+  );
+
   const titles = [...html.matchAll(/<a[^>]+title=["']([^"']{1,80})["']/gi)].map((m) => m[1]);
   const abs = (h) => {
     try {
@@ -77,11 +108,66 @@ function chaptersOf(html, base) {
       return h;
     }
   };
+  // option 排在前面：它通常是完整目录，而 href 常常只是「最新章节」那几条
+  const all = [...options, ...hrefs];
+
   return {
     dataChapterNodes: withData,
     chapterHrefs: hrefs.length,
-    firstHrefs: hrefs.slice(0, 5).map(abs),
+    optionChapters: options.length,
+    chapterTitleMentions: (html.match(CHAPTER_TITLE_G) || []).length,
+    firstHrefs: all.slice(0, 5).map(abs),
     firstTitles: titles.slice(0, 5),
+  };
+}
+
+/** 找不到章节链接时，把「话号附近的地址」原样摘出来。
+ *  这样下次接源能照着写选择器，而不是对着「JS 渲染」四个字干猜。 */
+export function sampleNearChapterTitles(html, limit = 4) {
+  const out = [];
+  const re = new RegExp(CHAPTER_TITLE.source, 'g');
+  let m;
+  while ((m = re.exec(html)) !== null && out.length < limit) {
+    const seg = html.slice(Math.max(0, m.index - 240), m.index + 80).replace(/\s+/g, ' ');
+    /* 属性名不可预测（href / value / data-nav / data-src / onclick…），
+     * 所以不猜名字，只挑「像地址」的属性值：绝对 URL，或带斜杠的路径。
+     * 这条比死记属性名活得久，class 名之类不含斜杠的会被自然滤掉。 */
+    const cands = [...seg.matchAll(/["']([^"'\s]{2,180})["']/g)]
+      .map((x) => x[1])
+      .filter((v) => /^https?:\/\//.test(v) || (v.includes('/') && !/\s/.test(v)));
+    out.push({ title: m[0].trim(), link: (cands.pop() || '').slice(0, 160), around: seg.slice(-140) });
+  }
+  return out;
+}
+
+/** 目录判定：把「没有目录」拆成两种完全不同的情况。
+ *  - unrecognized-structure：页面里明明有话号，只是我们的正则不认识它的链接形态。
+ *    这是探测器覆盖率的问题，补一条选择器就能救，不是源站死了。
+ *  - no-chapter-content：真的没有目录文本，才可能是 JS 渲染 / 已下架 / 单话作品。 */
+export function chaptersVerdict(ch, htmlBytes, scannedBytes) {
+  const links = ch.chapterHrefs + (ch.optionChapters || 0);
+  if (links > 0) return { chaptersInHtml: true, linkCount: links, reason: 'ok' };
+
+  const truncated = htmlBytes > scannedBytes;
+  if (ch.chapterTitleMentions >= 6) {
+    return {
+      chaptersInHtml: false,
+      reason: 'unrecognized-structure',
+      hint:
+        `页面里有 ${ch.chapterTitleMentions} 处话号，但没有一处匹配已知链接形态` +
+        `（<li data-chapter> / href=…/chapter/… / <option value>）。` +
+        `这是「探测器不认识」，不是「目录由 JS 渲染」——照 linkSamples 里的地址补选择器即可。`,
+      linkSamples: ch.linkSamples || [],
+      truncated,
+    };
+  }
+  return {
+    chaptersInHtml: false,
+    reason: 'no-chapter-content',
+    hint:
+      (truncated ? `只扫了前 ${scannedBytes} 字节（页面共 ${htmlBytes}），其余未解析。` : '') +
+      `页面 ${htmlBytes} 字节但没有话号：可能是单话作品、已下架，或目录确实由 JS 渲染。`,
+    truncated,
   };
 }
 
@@ -260,7 +346,12 @@ export async function sourceProbe(url) {
   // 2) 章节页：页面没链出就用手动给的 ?c=
   const manual = url.searchParams.get('c');
   const chapterUrl = manual || (out.chapters.firstHrefs[0] || '');
-  if (!chapterUrl) return json({ ...out, verdict: '详情页里找不到章节链接：目录可能由 JS 渲染' });
+  if (!chapterUrl) {
+    /* 没找到任何链接：先判断「是真的没有」还是「我们认不出来」。
+     * 认不出来的那种要把话号附近的原始地址摘出来，否则下次接源还是得重新猜一遍。 */
+    if (!out.chapters.optionChapters) out.chapters.linkSamples = sampleNearChapterTitles(page.text);
+    return json({ ...out, verdict: chaptersVerdict(out.chapters, page.bytes, SCAN_BYTES) });
+  }
 
   const chapter = await grab(chapterUrl, { ...browser, referer: target.toString() });
   out.chapter = {
@@ -296,7 +387,8 @@ export async function sourceProbe(url) {
 
   out.verdict = {
     pageReachable: page.status === 200,
-    chaptersInHtml: out.chapters.dataChapterNodes > 0 || out.chapters.chapterHrefs > 0,
+    chaptersInHtml:
+      out.chapters.dataChapterNodes > 0 || out.chapters.chapterHrefs > 0 || out.chapters.optionChapters > 0,
     plainImageUrls: out.images.count > 0,
     imageHosts: Object.keys(out.images.hosts),
     refererRule: refRule,
