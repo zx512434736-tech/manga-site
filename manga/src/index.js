@@ -40,6 +40,8 @@ import { makeSession, sessionCookie, authState, authThrottled, tokenEq, AUTH_FAI
 import { imgPath, imgHeaders, proxyImage, probeImage } from './imgproxy.js';
 import { healSig } from './imgsig.js';
 import { sourceProbe } from './srcprobe.js';
+// 源站账本：把「哪个源在哪天因为什么失败」落进 KV，供事后判断是出口被封还是源站自己挂了
+import { bumpSource, outcomesOf, readStats, TALLIED_PATHS } from './srclog.js';
 
 /* ---------- 静态资源 ---------- */
 
@@ -870,8 +872,8 @@ async function deepProbe(env) {
 
 /* ---------- 路由 ---------- */
 
-export default {
-  async fetch(request, env, ctx) {
+/** 真正的路由。包在 dispatch 外面那一层（见文件尾的 fetch）只做一件事：记账。 */
+async function dispatch(request, env, ctx) {
     const url = new URL(request.url);
 
     /* ---------- 静态资源（不需要令牌） ---------- */
@@ -1069,7 +1071,11 @@ export default {
             };
           })
         );
-        return json({ ok: true, ts: Date.now(), sources: list });
+        /* 账本默认不返回：前端每次打开书架都会问这个接口，它不该顺带读几十个 KV 键。
+         * 要历史就显式带 ?history=天数（1–30，默认 7）：/api/sources?history=7 */
+        const histDays = url.searchParams.get('history');
+        const history = histDays === null ? null : await readStats(env, { days: Number(histDays) || 7 });
+        return json({ ok: true, ts: Date.now(), sources: list, ...(history ? { history } : {}) });
       }
 
       /* ---------- 聚合搜索：不带 src 就搜所有源 ---------- */
@@ -1608,6 +1614,55 @@ export default {
       if (e && e.fail) return json(e.fail, 502);
       return json({ error: 'internal', detail: String((e && e.message) || e) }, 500);
     }
+}
+
+/* ---------- 源站账本（见 srclog.js） ---------- */
+
+const TALLY = new Set(TALLIED_PATHS);
+
+/** 记一笔源站账。
+ *
+ *  为什么包在路由外面，而不是在每个处理分支里记：分支有十几处，漏一处账本就有洞，
+ *  而且分支里只有「我方认为发生了什么」，这里读到的是「响应里写的事实」——
+ *  回源还是缓存命中（x-cache）、哪个源报了哪种错（body 里的 src/error），一次性都在。
+ *
+ *  用 clone 读 body，不阻塞响应；解析失败就当这笔没记，绝不把记账做成新的故障点。 */
+function tallySourceOutcomes(request, res, env, ctx) {
+  if (!env || !env.FEED || !ctx || !ctx.waitUntil || !res) return; // 本地 wrangler dev 没绑 KV 也能跑
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+  if (!TALLY.has(url.pathname)) return;
+  const xc = res.headers.get('x-cache') || '';
+  let tap;
+  try {
+    tap = res.clone();
+  } catch {
+    return;
+  }
+  ctx.waitUntil(
+    (async () => {
+      let body = null;
+      try {
+        body = await tap.json();
+      } catch {
+        body = null;
+      }
+      for (const o of outcomesOf(url.pathname, url.searchParams, xc, res.status, body)) {
+        await bumpSource(env, o.src, o.op, o.state);
+      }
+    })().catch(() => {})
+  );
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const res = await dispatch(request, env, ctx);
+    tallySourceOutcomes(request, res, env, ctx);
+    return res;
   },
 
   /** 定时任务：每 10 分钟把各源更新榜抓进 KV，读者打开更新页时不再等源站 */
