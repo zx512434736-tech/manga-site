@@ -18,7 +18,8 @@
 | 前端为什么拆模块、模块地图在哪 | 九 |
 | 阅读器黑图 / 慢 / 并发 / 直连线路 | 十、十二、十三 |
 | 弹层键盘与读屏 | 十五 |
-| 后端拆了哪几块、为什么拆 | 十四 |
+| 后端拆了哪几块、为什么拆 | 十四、二十 |
+| 加一个接口该往哪个文件写、路由顺序在哪 | 二十 |
 | 图床签名过期导致整站黑图 | 十七 |
 | 源失败怎么记账、怎么读历史 | 十八 |
 | 踩过的具体坑（wrangler / CRLF / SW / 跨模块引用） | 三 |
@@ -921,3 +922,77 @@ KV 键。形状 `{日期:{src:{op:{state:{n,last}}}}}`，按**北京时间**分�
 **怎么用这个结论**：`verdict` 说「不建议接」之前，先看它是 `no-chapter-content` 还是
 `unrecognized-structure`。前者是站方内容策略（最新话锁 App，换 IP、上扩展都救不了），
 后者只是我们还没写对规则 —— 后者是可以修的，而且修完就是真的多一个源。
+
+---
+
+## 二十、把 dispatch 拆成 routes/*.js（2026-12-13）
+
+### 起点
+
+12-07 判断「不为拆而拆」时，`dispatch` 还只有几十行。到 12-13 它变成了 **745 行、20 个端点**，
+`index.js` 全文件 1675 行、一半在同一个函数里。改 `/api/chapter` 要在 if 链里上下翻三百行，
+改 `/img` 要确认自己没踩到下面 `pickSource` 的校验——这已经不是「下次顺手」的程度了。
+
+### 拆完的样子
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `src/index.js` | 161 | 鉴权关卡、路由顺序、记账外壳、Cron |
+| `src/app.js` | 806 | 共享逻辑：源解析、回源与故障分类、健康度、缓存键、章节清单、聚合抓取 |
+| `src/routes/static.js` | 81 | manifest / 图标 / robots / SW / 已下线解码器 |
+| `src/routes/pages.js` | 115 | `/unlock`、`/`、`/api/ping`（都在鉴权关卡之前） |
+| `src/routes/ops.js` | 88 | `/api/health`、`/api/sources` |
+| `src/routes/discover.js` | 212 | `/api/search`、`/api/recent`、`/api/updates` |
+| `src/routes/sync.js` | 73 | `/api/sync` |
+| `src/routes/media.js` | 28 | `/img`、`/api/imgprobe`、`/api/srcprobe` |
+| `src/routes/reading.js` | 292 | src 校验 + `/api/comic`、`/api/chapter` + 未知路径 404 |
+
+依赖方向单向：`index.js → routes/* → app.js → 叶子模块`。`app.js` 不 import 任何 routes，
+否则会成环，也会让「共享逻辑」重新长出路由知识。
+
+**加一个端点的三步**（别只做前两步，测试会漏）：在对应域的 `routes/<域>.js` 里写 handler
+（不命中 return null）→ 在 `index.js` 的 `handleOps || handleDiscover || …` 链里登记 →
+在 `test/routes.test.mjs` 补一条「该命中什么 / 不该命中什么」。
+
+### 四条不变量（写在 index.js 顶部注释里）
+
+1. **记账必须在 fetch 外层**。它读的是「响应里的事实」（`x-cache` + body 的 `error`），
+   埋进分支只剩「我方以为发生了什么」，而且分支十几处，漏一处账本就有洞。
+2. **`__PSIG__` 占位符全站只有一处**（`routes/pages.js`）。
+3. **`cacheTag()` 只有一个实现**（`app.js`），任何路由自己拼缓存键都要带上它。
+4. **`x-cache` 只有三种值**：`MISS` 回源 / `KV` 清单命中 / `KV-STALE` 用旧清单顶上。
+
+### 怎么证明是「纯搬家」
+
+改之前先跑一份 **29 项接口快照**（`.tmp/snapshot-api.mjs`，未入库）：状态码、关键响应头、
+响应体哈希，抹掉的只有 `ts` / `age` / `ms` 这类真会变的字段。拆完重跑逐行 diff：
+**27 项逐字节一致，只有页面那两行（200 / 304）变了**——原因见下面第一个坑。
+
+### 坑一：`PARSER_SIG` 对「打包形状」敏感，不是对解析逻辑敏感
+
+`chapters.js` 一个字节没改，拆完 `APP_EPOCH` 从 `p1blvy86` 变成 `paqkes0`。
+`PARSER_SIG` 是拿 `String(fn)` 拼起来做 fnv1a 的，而 `String(fn)` 得到的是**打包后**的源码文本；
+模块图一变，esbuild 对函数体里引用到的绑定名就会变，指纹跟着变。
+
+后果不大但要知道：`APP_EPOCH` 变 → 浏览器里那批目录缓存一次作废；`cacheTag` 变 → 边缘缓存冷一次。
+**真正的教训是反过来的**：别把「指纹没变」当作「重构没改逻辑」的证据，也别拿它当验收标准。
+两次快照里页面其余部分 diff 为空（除 `APP_EPOCH` 那一段），这才说明干净。
+
+### 坑二：恢复代码时漏了一个文件，dev server 静默跑旧版
+
+对照实验要把旧 `index.js` 换回去，恢复时只搬回了 `app.js` 和 `routes/`，忘了 `src/index.js`。
+`wrangler dev` 照常启动、照常 200，快照 diff **全绿**——因为跑的根本是旧代码。
+「完全一致」这种结论太漂亮，反而该怀疑：先 `grep handleReading src/index.js` 确认版本，
+或者看 `APP_EPOCH` 值，再信 diff。
+
+### 新增单测（193 → 209）
+
+`test/routes.test.mjs`（16）：未知路径 404 带路由清单、`missing_src` 与 `bad_src` 分开报、
+`bad_id` 在回源前拦住、`/img` 缺参 400 与白名单外 403、`/api/search` 缺 q、`/api/updates` 坏 list、
+`/api/sources` 无记录时全 `unknown`（不臆造故障）、`/api/health` 没 KV 时 `stale:true`、
+`/api/sync` 无 `SITE_TOKEN` 500 / 空 KV 200 / 坏 JSON 400 / 超 256KB 413 / 正常合并写入、
+以及「每个 handler 不命中必须 return null」。
+
+门禁顺带扩了两处：`check.mjs` 的语法检查从「只查 `index.js`」变成扫 **23 个 worker 模块**
+（拆完只查入口等于漏查九成代码，反向验证过：往 `routes/` 放一个坏文件会 FAIL）；
+`check-sources.mjs` 从「逐个枚举消费者」改成扫整个 worker 侧，避免以后新增路由绕开「单一真源」检查。

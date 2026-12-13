@@ -32,7 +32,31 @@ function run(label, args) {
   }
 }
 
-run('worker 语法', ['--check', 'src/index.js']);
+/* worker 侧所有模块都要过语法。
+ * 2026-12-13 把 index.js 拆成 routes/*.js + app.js 之后，只查 src/index.js 等于漏查九成代码：
+ * 拆出去的文件写错一个括号，check 会全绿、部署上去才在运行时炸。
+ * src/web 不在这里查——那是前端源码，由 esbuild 构建（语法错会构建失败）+ tsc 兜底。 */
+const workerJs = [];
+(function walkWorker(dir) {
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name !== 'web') walkWorker(p);
+    } else if (ent.name.endsWith('.js')) workerJs.push(p.slice(root.length + 1).replace(/\\/g, '/'));
+  }
+})(join(root, 'src'));
+const badSyntax = workerJs.filter(
+  (f) => spawnSync(process.execPath, ['--check', f], { cwd: root, stdio: 'ignore' }).status !== 0
+);
+if (!badSyntax.length) console.log(`PASS worker 语法（${workerJs.length} 个模块）`);
+else {
+  failed++;
+  console.error(`FAIL worker 语法：${badSyntax.length} 个文件有语法错`);
+  for (const f of badSyntax) {
+    console.error(`  ${f}`);
+    spawnSync(process.execPath, ['--check', f], { cwd: root, stdio: 'inherit' });
+  }
+}
 
 // 生成物必须与源码一致：有人改了 src/web/ 却忘了重建，这里就会拦下
 const expected = await buildPage();

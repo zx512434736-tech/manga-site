@@ -13,7 +13,9 @@
 
 ```
 manga/                     ← 实际部署的 Worker 项目
-  src/index.js             Worker 后端：鉴权、源请求、解析、图片代理、Cron
+  src/index.js             Worker 入口：鉴权关卡 + 路由顺序 + 账本外壳（161 行）
+  src/app.js               共享的后端逻辑：解析 / 回源 / 健康度 / 缓存键 / 聚合抓取
+  src/routes/*.js          端点实现，按域拆：static / pages / ops / discover / sync / media / reading
   src/rules.js             解析规则表（源站改版只改这里）
   src/sources.js           源清单（全站唯一一份，前后端共用）
   src/chapters.js          章号解析 / 目录清洗（纯函数，各源共用）
@@ -67,9 +69,9 @@ npx wrangler dev --port 8799       # 等价于 npm run dev（= build + wrangler 
 
 ```bash
 cd manga
-npm run check     # 语法 + 规则冒烟 + 产物新鲜度 + 源码 LF
+npm run check     # 全量语法（23 个 worker 模块）+ 规则冒烟 + 产物新鲜度 + 源码 LF
 npm run rules     # 用 fixtures 跑真实解析
-npm test          # 章号解析 / 目录清洗 / 同步合并 / 标题聚类 / 签名过期 / 源账本口径 / 源站探测（185 项）
+npm test          # 解析 / 清洗 / 同步 / 聚类 / 签名 / 账本 / 路由层（209 项）
 ```
 
 ## 部署

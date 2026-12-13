@@ -6,7 +6,7 @@
 //   3. 清单没被打进页面（前端拿不到 label，界面会显示成裸 key）
 //
 // 用法：node tools/check-sources.mjs
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '../src/sources.js';
@@ -20,22 +20,46 @@ const fail = (msg) => {
   failed++;
 };
 
-/* ---------- 1. 单一真源：两个使用方必须 import，不能又写一份字面量 ---------- */
+/* ---------- 1. 单一真源：谁都不许再写一份字面量 ----------
+ * 2026-12-13 拆分后，worker 侧的消费者从 index.js 变成了 app.js（routes/*.js 也从 app.js 拿）。
+ * 这里不再逐个枚举文件，改成扫整个 worker 侧：以后再加路由文件，也不会绕开这条检查。 */
 
-const CONSUMERS = [
-  ['src/index.js', "'./sources.js'"],
-  ['src/web/env.js', "'../sources.js'"],
-];
+const WORKER_DIRS = ['src', 'src/routes'];
+const workerJs = [];
+for (const d of WORKER_DIRS) {
+  for (const ent of readdirSync(join(root, d), { withFileTypes: true })) {
+    if (ent.isFile() && ent.name.endsWith('.js')) workerJs.push(`${d}/${ent.name}`);
+  }
+}
 
-for (const [file, spec] of CONSUMERS) {
+let dup = 0;
+for (const file of workerJs) {
+  if (file === 'src/sources.js') continue; // 它就是那份唯一真源
   const text = readFileSync(join(root, file), 'utf8');
   // 只认「顶层又声明了一个 SOURCES 对象」，避免误伤注释里的字样
   if (/\b(?:const|let|var)\s+SOURCES\s*=\s*\{/.test(text)) {
-    fail(`${file} 又手写了一份 SOURCES 字面量，应改为从 src/sources.js 导入`);
-  } else if (!text.includes(`from ${spec}`)) {
-    fail(`${file} 没有从 src/sources.js 导入来源清单`);
+    fail(`${file} 又手写了一份 SOURCES 字面量，应改为从 sources.js 导入`);
+    dup++;
+  }
+}
+if (!dup) pass(`worker 侧 ${workerJs.length} 个模块都没有第二份来源清单字面量`);
+
+// 共享清单必须真的被 worker 侧用上（app.js 是所有 worker 逻辑的入口）
+{
+  const text = readFileSync(join(root, 'src/app.js'), 'utf8');
+  if (!text.includes(`from './sources.js'`)) fail('src/app.js 没有从 src/sources.js 导入来源清单');
+  else pass('src/app.js 使用共享来源清单');
+}
+
+// 前端同理（页面里的源名称来自这份清单）
+{
+  const text = readFileSync(join(root, 'src/web/env.js'), 'utf8');
+  if (/\b(?:const|let|var)\s+SOURCES\s*=\s*\{/.test(text)) {
+    fail('src/web/env.js 又手写了一份 SOURCES 字面量，应改为从 src/sources.js 导入');
+  } else if (!text.includes(`from '../sources.js'`)) {
+    fail('src/web/env.js 没有从 src/sources.js 导入来源清单');
   } else {
-    pass(`${file} 使用共享来源清单`);
+    pass('src/web/env.js 使用共享来源清单');
   }
 }
 
