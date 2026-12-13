@@ -24,6 +24,9 @@ design/preview/
 # ---- 临时排查产物（探针截图、抓下来的样例页）----
 .tmp/
 
+# 本地无头 Chrome 的验证截图（?t=devtoken 登录后截的页面核对图，与 .tmp 同类）
+_verify/
+
 # ---- 系统 / 编辑器杂项 ----
 .DS_Store
 Thumbs.db
