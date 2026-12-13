@@ -22,6 +22,12 @@ manga/                     ← 实际部署的 Worker 项目
   src/cache.js             目录 / 章节的响应缓存 + 过期后台刷新
   src/chstore.js           章节图片清单的 KV 留存（30 天）
   src/ua.js                请求源站用的 UA（index / rules 共用）
+  src/http.js              出口请求：超时、并发闸门、响应封装
+  src/auth.js              令牌准入 / 会话签名 / 失败限流（有单测）
+  src/imgproxy.js          图片代理：主机白名单、逐源 Referer、占位图识别
+  src/imgsig.js            图床签名过期判定与剥离（全站唯一一处实现）
+  src/srclog.js            按天按源记账，/api/sources?history=N 读它
+  src/srcprobe.js          源站准入探测（/api/srcprobe，从边缘实地打）
   src/web/*.js             前端源码（按功能拆成多个 ES 模块，模块地图见 docs/NOTES.md）
   src/web/index.template.html  前端模板（HTML + CSS + __APP_JS__ 占位）
   src/page.html            前端构建产物（npm run build 生成，不要手改）
@@ -63,7 +69,7 @@ npx wrangler dev --port 8799       # 等价于 npm run dev（= build + wrangler 
 cd manga
 npm run check     # 语法 + 规则冒烟 + 产物新鲜度 + 源码 LF
 npm run rules     # 用 fixtures 跑真实解析
-npm test          # 章号解析 / 目录清洗 / 同步合并 / 标题聚类的单测（88 项）
+npm test          # 章号解析 / 目录清洗 / 同步合并 / 标题聚类 / 签名过期 / 源账本口径 / 源站探测（185 项）
 ```
 
 ## 部署
