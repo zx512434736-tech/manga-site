@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chaptersOf, chaptersVerdict, sampleNearChapterTitles } from '../src/srcprobe.js';
+import { chaptersOf, chaptersVerdict, sampleNearChapterTitles, imagesOf } from '../src/srcprobe.js';
 
 const BASE = 'https://dogemanga.com/m/gt9rgUMw';
 
@@ -75,4 +75,25 @@ test('原有两种形态不回归：<li data-chapter> 与 href=/chapter/', () =>
   const b = chaptersOf(href, BASE);
   assert.equal(b.chapterHrefs, 1);
   assert.match(b.firstHrefs[0], /\/book\/1\/chapter\/12$/);
+});
+
+/* 探测器拿第一张图去试 Referer。如果第一张是 logo，会得出「不校验 Referer」，
+ * 接进去才发现正片 403——狗漫画就是这个坑（logo 四种组合都 200，正片无 Referer 403）。 */
+test('logo/推广图不会被当成正片，正片排在最前', () => {
+  const html = `
+    <img src="https://dogemanga.com/logo-32x32.png">
+    <img src="https://static-tw.baozimh.com/bzmhapp-data/pics/install_app_bar_baozimhappx.jpg">
+    <img class="site-reader__one-per-page-image" src="https://dogemanga.com/images/pages/PSRPw3Hi.jpg">
+  `;
+  const im = imagesOf(html);
+  assert.equal(im.count, 3);
+  assert.equal(im.junkSkipped, 2);
+  assert.match(im.first[0], /\/images\/pages\/PSRPw3Hi\.jpg$/);
+});
+
+test('整页只有推广图时不给假的正片地址', () => {
+  const html = '<img src="https://x.com/logo.png"><img src="https://x.com/download_bg.png">';
+  const im = imagesOf(html);
+  assert.equal(im.first.length, 0);
+  assert.equal(im.junkSkipped, 2);
 });

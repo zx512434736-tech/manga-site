@@ -171,8 +171,14 @@ export function chaptersVerdict(ch, htmlBytes, scannedBytes) {
   };
 }
 
-/** 章节页的图：把 <img> 上所有可能的属性名都扫一遍（src / data-src / data-original / lazy） */
-function imagesOf(html) {
+/* 明显不是正片的图：站点 logo、图标、懒加载占位、App 推广条、背景图。
+ * 拿这些去试 Referer 会得出「不校验 Referer」这种反向结论——实际正片是校验的
+ * （狗漫画：logo 四种组合都 200，/images/pages/ 无 Referer 直接 403）。 */
+const JUNK_IMG = /logo|icon|avatar|placeholder|spacer|sprite|spinner|loading|download|install|qrcode|qr_|badge|banner|bg[-_.\/]|share|wechat|weibo/i;
+
+/** 章节页的图：把 <img> 上所有可能的属性名都扫一遍（src / data-src / data-original / lazy）。
+ *  非正片图排到最后，这样 imgVariants 拿到的是真正的页面图，不是 logo。 */
+export function imagesOf(html) {
   const urls = [];
   for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
     const tag = m[0];
@@ -190,7 +196,9 @@ function imagesOf(html) {
       /* 忽略坏地址 */
     }
   }
-  return { count: urls.length, hosts, first: urls.slice(0, 3) };
+  const clean = uniq(urls.filter((u) => !JUNK_IMG.test(u)));
+  const junk = urls.filter((u) => JUNK_IMG.test(u));
+  return { count: urls.length, hosts, first: clean.slice(0, 3), junkSkipped: junk.length };
 }
 
 /** 一张图试四种请求头组合：图床到底认 Referer 还是认 UA，或者两个都不认 */
